@@ -1,0 +1,8 @@
+<Solution>
+  <Project Path="Tymra.Core.Tests/Tymra.Core.Tests.csproj" />
+  <Project Path="Tymra.Core/Tymra.Core.csproj" />
+  <Project Path="Tymra.UI/Tymra.UI.csproj">
+    <Platform Project="x86" />
+    <Deploy Solution="Debug|*" />
+  </Project>
+</Solution>

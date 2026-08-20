@@ -1,0 +1,105 @@
+<Page
+    x:Class="Tymra.UI.PipelinesPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    mc:Ignorable="d">
+
+    <Grid Padding="16" RowSpacing="16">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+        </Grid.RowDefinitions>
+
+        <!-- Header Toolbar -->
+        <Grid Grid.Row="0" ColumnSpacing="12">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+
+            <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="12">
+                <TextBlock Text="Pipelines" FontSize="28" FontWeight="Bold" VerticalAlignment="Center"/>
+                <TextBlock Text="Visual Workflow Canvas" FontSize="14" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" Margin="8,0,0,0"/>
+            </StackPanel>
+
+            <Button x:Name="AddNodeButton" Grid.Column="1" Click="AddNodeButton_Click" Style="{StaticResource AccentButtonStyle}">
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <FontIcon Glyph="&#xE710;"/>
+                    <TextBlock Text="Add Step Node"/>
+                </StackPanel>
+            </Button>
+        </Grid>
+
+        <!-- Infinite Scrollable Canvas Area -->
+        <ScrollViewer Grid.Row="1" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto" ZoomMode="Enabled" MinZoomFactor="0.5" MaxZoomFactor="2.0">
+            <Canvas x:Name="PipelineCanvas" Width="2000" Height="1200" Background="{ThemeResource LayerOnMicaBaseAltFillColorSecondaryBrush}">
+                <ItemsControl x:Name="NodesItemsControl">
+                    <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate>
+                            <Canvas/>
+                        </ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemContainerStyle>
+                        <Style TargetType="ContentPresenter">
+                            <Setter Property="Canvas.Left" Value="{Binding PositionX}"/>
+                            <Setter Property="Canvas.Top" Value="{Binding PositionY}"/>
+                        </Style>
+                    </ItemsControl.ItemContainerStyle>
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <Grid Width="280" Padding="16" Background="{ThemeResource LayerOnMicaBaseAltFillColorDefaultBrush}" CornerRadius="12" BorderThickness="2" BorderBrush="{Binding StatusBorderBrush}" RowSpacing="10">
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                </Grid.RowDefinitions>
+
+                                <!-- Node Header -->
+                                <Grid Grid.Row="0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBox Text="{Binding Title, Mode=TwoWay}" Tag="{Binding Id}" LostFocus="NodeTitle_LostFocus" FontWeight="Bold" FontSize="14" BorderThickness="0" Background="Transparent"/>
+                                    <Button Grid.Column="1" Tag="{Binding Id}" Click="DeleteNode_Click" ToolTipService.ToolTip="Delete Node">
+                                        <FontIcon Glyph="&#xE74D;" FontSize="12"/>
+                                    </Button>
+                                </Grid>
+
+                                <!-- Countdown & Status Badge -->
+                                <StackPanel Grid.Row="1" Spacing="4" HorizontalAlignment="Center">
+                                    <TextBlock Text="{Binding FormattedRemainingTime}" FontSize="28" FontWeight="Bold" FontFamily="Segoe UI Variable Display" Typography.NumeralAlignment="Tabular" HorizontalAlignment="Center" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"/>
+                                    <Border Background="{Binding StatusBackgroundBrush}" CornerRadius="4" Padding="6,2" HorizontalAlignment="Center">
+                                        <TextBlock Text="{Binding StatusText}" FontSize="11" FontWeight="Bold" Foreground="White"/>
+                                    </Border>
+                                </StackPanel>
+
+                                <!-- Node Action Controls -->
+                                <StackPanel Grid.Row="2" Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center">
+                                    <Button Tag="{Binding Id}" Click="StartNode_Click" Style="{StaticResource AccentButtonStyle}" Width="36" Height="36" CornerRadius="18">
+                                        <FontIcon Glyph="&#xE768;"/>
+                                    </Button>
+                                    <Button Tag="{Binding Id}" Click="MarkStepComplete_Click" Style="{StaticResource AccentButtonStyle}" Width="130" Height="36" CornerRadius="18" ToolTipService.ToolTip="Mark Step Complete">
+                                        <StackPanel Orientation="Horizontal" Spacing="4">
+                                            <FontIcon Glyph="&#xE8FB;"/>
+                                            <TextBlock Text="Mark Complete" FontSize="11"/>
+                                        </StackPanel>
+                                    </Button>
+                                </StackPanel>
+
+                                <!-- Downstream Connect Selector -->
+                                <StackPanel Grid.Row="3" Spacing="4">
+                                    <TextBlock Text="Connect to Next Step" FontSize="10" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                                    <ComboBox Tag="{Binding Id}" ItemsSource="{Binding AvailableTargetNodes}" SelectedValuePath="Id" DisplayMemberPath="Title" SelectionChanged="ConnectNodeComboBox_SelectionChanged" HorizontalAlignment="Stretch" PlaceholderText="Select target step..."/>
+                                </StackPanel>
+                            </Grid>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </Canvas>
+        </ScrollViewer>
+    </Grid>
+</Page>

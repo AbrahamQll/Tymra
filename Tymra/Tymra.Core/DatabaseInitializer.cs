@@ -1,0 +1,76 @@
+﻿using Microsoft.Data.Sqlite;
+
+namespace Tymra.Core;
+
+public static class DatabaseInitializer
+{
+    public static void Initialize(string dbPath)
+    {
+        var connectionStringBuilder = new SqliteConnectionStringBuilder
+        {
+            DataSource = dbPath,
+            Mode = SqliteOpenMode.ReadWriteCreate
+        };
+
+        using var connection = new SqliteConnection(connectionStringBuilder.ConnectionString);
+        connection.Open();
+
+        using (var pragmaCmd = connection.CreateCommand())
+        {
+            pragmaCmd.CommandText = "PRAGMA journal_mode=WAL;";
+            pragmaCmd.ExecuteNonQuery();
+        }
+
+        using var cmd = connection.CreateCommand();
+        cmd.CommandText = """
+            CREATE TABLE IF NOT EXISTS TimeEntries (
+                Id INTEGER PRIMARY KEY AUTOINCREMENT,
+                ProjectName TEXT NOT NULL,
+                TaskName TEXT NOT NULL,
+                StartTimestampUnix INTEGER NOT NULL,
+                EndTimestampUnix INTEGER NULL,
+                HourlyRate REAL NOT NULL DEFAULT 0.0,
+                IsBillable INTEGER NOT NULL DEFAULT 0
+            );
+
+            CREATE TABLE IF NOT EXISTS StopwatchSessions (
+                Id TEXT PRIMARY KEY,
+                Name TEXT NOT NULL,
+                StartTimestampUnix INTEGER NOT NULL,
+                AccumulatedSeconds REAL NOT NULL DEFAULT 0.0,
+                IsRunning INTEGER NOT NULL DEFAULT 0
+            );
+
+            CREATE TABLE IF NOT EXISTS StopwatchLaps (
+                Id INTEGER PRIMARY KEY AUTOINCREMENT,
+                SessionId TEXT NOT NULL,
+                LapNumber INTEGER NOT NULL,
+                LapDurationSeconds REAL NOT NULL,
+                TotalDurationSeconds REAL NOT NULL,
+                IsFastest INTEGER NOT NULL DEFAULT 0,
+                IsSlowest INTEGER NOT NULL DEFAULT 0,
+                FOREIGN KEY(SessionId) REFERENCES StopwatchSessions(Id) ON DELETE CASCADE
+            );
+
+            CREATE TABLE IF NOT EXISTS PipelineNodes (
+                Id TEXT PRIMARY KEY,
+                Title TEXT NOT NULL,
+                TargetDurationSeconds REAL NOT NULL,
+                RemainingDurationSeconds REAL NOT NULL,
+                Status INTEGER NOT NULL DEFAULT 0,
+                PositionX REAL NOT NULL DEFAULT 100,
+                PositionY REAL NOT NULL DEFAULT 100,
+                ExecutablePath TEXT NOT NULL DEFAULT '',
+                ExecutableArgs TEXT NOT NULL DEFAULT '',
+                LastUpdatedUnix INTEGER NOT NULL DEFAULT 0
+            );
+
+            CREATE TABLE IF NOT EXISTS PipelineConnections (
+                SourceNodeId TEXT NOT NULL,
+                TargetNodeId TEXT NOT NULL,
+                PRIMARY KEY(SourceNodeId, TargetNodeId)
+            );
+            """;
+        cmd.ExecuteNonQuery();
+    }
+}

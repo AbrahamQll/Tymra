@@ -1,0 +1,10 @@
+{
+  "profiles": {
+    "Tymra.UI (Package)": {
+      "commandName": "MsixPackage"
+    },
+    "Tymra.UI (Unpackaged)": {
+      "commandName": "Project"
+    }
+  }
+}

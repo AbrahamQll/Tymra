@@ -1,0 +1,63 @@
+<Window
+    x:Class="Tymra.UI.MainWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    mc:Ignorable="d"
+    Title="Tymra">
+
+    <NavigationView x:Name="NavView"
+                    PaneDisplayMode="Left"
+                    IsSettingsVisible="True"
+                    ItemInvoked="NavView_ItemInvoked"
+                    Loaded="NavView_Loaded">
+        <NavigationView.MenuItems>
+            <NavigationViewItem Content="Focus sessions" Tag="Focus">
+                <NavigationViewItem.Icon>
+                    <FontIcon Glyph="&#xEC25;"/>
+                </NavigationViewItem.Icon>
+            </NavigationViewItem>
+
+            <NavigationViewItem Content="Timers" Tag="Timer">
+                <NavigationViewItem.Icon>
+                    <FontIcon Glyph="&#xE916;"/>
+                </NavigationViewItem.Icon>
+            </NavigationViewItem>
+
+            <NavigationViewItem Content="Pipelines" Tag="Pipelines">
+                <NavigationViewItem.Icon>
+                    <FontIcon Glyph="&#xF1AD;"/>
+                </NavigationViewItem.Icon>
+            </NavigationViewItem>
+
+            <NavigationViewItem Content="Alarm" Tag="Alarm">
+                <NavigationViewItem.Icon>
+                    <FontIcon Glyph="&#xEA8F;"/>
+                </NavigationViewItem.Icon>
+            </NavigationViewItem>
+
+            <NavigationViewItem Content="Stopwatch" Tag="Stopwatch">
+                <NavigationViewItem.Icon>
+                    <FontIcon Glyph="&#xE914;"/>
+                </NavigationViewItem.Icon>
+            </NavigationViewItem>
+
+            <NavigationViewItem Content="World clock" Tag="WorldClock">
+                <NavigationViewItem.Icon>
+                    <FontIcon Glyph="&#xE912;"/>
+                </NavigationViewItem.Icon>
+            </NavigationViewItem>
+
+            <NavigationViewItemSeparator />
+
+            <NavigationViewItem Content="Work Logs &amp; Invoices" Tag="WorkLogs">
+                <NavigationViewItem.Icon>
+                    <FontIcon Glyph="&#xE9F9;"/>
+                </NavigationViewItem.Icon>
+            </NavigationViewItem>
+        </NavigationView.MenuItems>
+
+        <Frame x:Name="ContentFrame" Margin="16"/>
+    </NavigationView>
+</Window>

@@ -1,0 +1,29 @@
+<Page
+    x:Class="Tymra.UI.SettingsPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    mc:Ignorable="d">
+
+    <Grid Padding="16" RowSpacing="16">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <TextBlock Grid.Row="0" Text="Settings" FontSize="28" FontWeight="Bold"/>
+
+        <StackPanel Grid.Row="1" Spacing="16" Background="{ThemeResource LayerOnMicaBaseAltFillColorDefaultBrush}" Padding="20" CornerRadius="8" MaxWidth="500" HorizontalAlignment="Left">
+            <TextBlock Text="Appearance &amp; Translucency Theme" FontSize="16" FontWeight="SemiBold"/>
+
+            <ComboBox x:Name="ThemeComboBox" Header="Window Backdrop Material" SelectionChanged="ThemeComboBox_SelectionChanged" HorizontalAlignment="Stretch">
+                <ComboBoxItem Content="Mica (Default Glass)"/>
+                <ComboBoxItem Content="Mica Alt (Deep Glass)"/>
+                <ComboBoxItem Content="Desktop Acrylic (See-Through)"/>
+            </ComboBox>
+
+            <TextBlock Text="Theme mode dynamically syncs with your Windows 11 system light/dark mode preference." FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"/>
+        </StackPanel>
+    </Grid>
+</Page>

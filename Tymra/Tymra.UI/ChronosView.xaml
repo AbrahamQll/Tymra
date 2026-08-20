@@ -1,0 +1,41 @@
+<UserControl
+    x:Class="Tymra.UI.ChronosView"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    mc:Ignorable="d">
+
+    <Grid Padding="16" RowSpacing="12" Background="{ThemeResource LayerOnMicaBaseAltFillColorDefaultBrush}" CornerRadius="8">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <TextBlock Grid.Row="0" Text="Chronos Timezone &amp; Timestamp Engine" FontSize="18" FontWeight="SemiBold"/>
+
+        <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="24" Margin="0,8,0,8">
+            <StackPanel>
+                <TextBlock Text="Local Time" Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="12"/>
+                <TextBlock x:Name="LocalTimeText" Text="00:00:00" FontSize="20" FontWeight="Bold"/>
+            </StackPanel>
+            <StackPanel>
+                <TextBlock Text="UTC Time" Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="12"/>
+                <TextBlock x:Name="UtcTimeText" Text="00:00:00 UTC" FontSize="20" FontWeight="Bold" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"/>
+            </StackPanel>
+        </StackPanel>
+
+        <StackPanel Grid.Row="2" Spacing="4">
+            <TextBlock Text="24-Hour Timeline Scrubber" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+            <Slider x:Name="TimeScrubber" Minimum="0" Maximum="1440" ValueChanged="TimeScrubber_ValueChanged" />
+        </StackPanel>
+
+        <StackPanel Grid.Row="3" Orientation="Horizontal" Spacing="8" Margin="0,8,0,0">
+            <Button x:Name="CopyEpochButton" Content="Copy Unix Epoch" Click="CopyEpochButton_Click" />
+            <Button x:Name="CopyIsoButton" Content="Copy ISO-8601" Click="CopyIsoButton_Click" />
+            <Button x:Name="CopyDiscordButton" Content="Copy Discord Tag" Click="CopyDiscordButton_Click" />
+        </StackPanel>
+    </Grid>
+</UserControl>

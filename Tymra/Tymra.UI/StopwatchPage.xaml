@@ -1,0 +1,172 @@
+<Page
+    x:Class="Tymra.UI.StopwatchPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    mc:Ignorable="d">
+
+    <ScrollViewer Padding="16" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+        <StackPanel Spacing="16">
+
+            <!-- Header Toolbar -->
+            <Grid ColumnSpacing="12">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <TextBlock Text="Stopwatches" FontSize="28" FontWeight="Bold" VerticalAlignment="Center"/>
+
+                <Button x:Name="AddStopwatchButton" Grid.Column="1" Click="AddStopwatchButton_Click" Style="{StaticResource AccentButtonStyle}" VerticalAlignment="Center">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <FontIcon Glyph="&#xE710;"/>
+                        <TextBlock Text="Add Stopwatch"/>
+                    </StackPanel>
+                </Button>
+            </Grid>
+
+            <!-- Restored Microphone Management Panel -->
+            <Expander Header="Microphone &amp; Voice/Clap Trigger Controls" ExpandDirection="Down" HorizontalAlignment="Stretch" CornerRadius="8" IsExpanded="True">
+                <StackPanel Spacing="12" Padding="8">
+                    <Grid ColumnSpacing="12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <ComboBox x:Name="DeviceComboBox" Grid.Column="0" Header="Audio Input Device" HorizontalAlignment="Stretch" DisplayMemberPath="Name" SelectionChanged="DeviceComboBox_SelectionChanged"/>
+                        <Button Grid.Column="1" Content="Refresh Mics" Click="RefreshDevices_Click" VerticalAlignment="Bottom"/>
+                    </Grid>
+
+                    <StackPanel Spacing="4">
+                        <TextBlock Text="Real-time Audio Signal Level" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                        <ProgressBar x:Name="AudioLevelMeter" Minimum="0" Maximum="100" Height="10" CornerRadius="5" Value="0" Foreground="{ThemeResource AccentFillColorDefaultBrush}"/>
+                    </StackPanel>
+
+                    <Grid ColumnSpacing="16">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+
+                        <StackPanel Grid.Column="0" Spacing="4">
+                            <ToggleSwitch x:Name="MuteToggle" Header="Mute Microphone" Toggled="MuteToggle_Toggled"/>
+                            <Grid>
+                                <TextBlock Text="Input Volume / Gain Boost" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                                <TextBlock x:Name="GainLabel" Text="100%" FontSize="11" FontWeight="Bold" HorizontalAlignment="Right"/>
+                            </Grid>
+                            <Slider x:Name="GainSlider" Minimum="0" Maximum="200" Value="100" ValueChanged="GainSlider_ValueChanged"/>
+                        </StackPanel>
+
+                        <StackPanel Grid.Column="1" Spacing="4">
+                            <ToggleSwitch x:Name="DetectionToggle" Header="Global Voice &amp; Clap Detection" Toggled="DetectionToggle_Toggled" IsOn="True"/>
+                            <Grid>
+                                <TextBlock Text="Clap Sensitivity Threshold" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                                <TextBlock x:Name="ClapThresholdLabel" Text="30%" FontSize="11" FontWeight="Bold" HorizontalAlignment="Right"/>
+                            </Grid>
+                            <Slider x:Name="ClapThresholdSlider" Minimum="10" Maximum="90" Value="30" ValueChanged="ClapThresholdSlider_ValueChanged"/>
+                        </StackPanel>
+                    </Grid>
+
+                    <TextBlock x:Name="StatusText" Text="Monitoring microphone input..." FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                </StackPanel>
+            </Expander>
+
+            <!-- Auto-Arranging & Fluid Reflowing Grid View with Fluent Theme Transitions -->
+            <GridView x:Name="StopwatchGridView" SelectionMode="None" HorizontalAlignment="Stretch">
+                <GridView.ItemContainerTransitions>
+                    <TransitionCollection>
+                        <AddDeleteThemeTransition />
+                        <RepositionThemeTransition />
+                    </TransitionCollection>
+                </GridView.ItemContainerTransitions>
+                <GridView.ItemsPanel>
+                    <ItemsPanelTemplate>
+                        <ItemsWrapGrid Orientation="Horizontal" MaximumRowsOrColumns="-1"/>
+                    </ItemsPanelTemplate>
+                </GridView.ItemsPanel>
+                <GridView.ItemTemplate>
+                    <DataTemplate>
+                        <Grid Width="320" Margin="0,0,16,16" Padding="16" Background="{ThemeResource LayerOnMicaBaseAltFillColorDefaultBrush}" CornerRadius="12" BorderThickness="1" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" RowSpacing="12">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="160"/>
+                            </Grid.RowDefinitions>
+
+                            <!-- Card Header & Delete -->
+                            <Grid Grid.Row="0">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Text="{Binding Name}" FontWeight="Bold" FontSize="16" VerticalAlignment="Center"/>
+                                <Button Grid.Column="1" Tag="{Binding Id}" Click="DeleteCardButton_Click" ToolTipService.ToolTip="Delete Stopwatch">
+                                    <FontIcon Glyph="&#xE74D;" FontSize="12"/>
+                                </Button>
+                            </Grid>
+
+                            <!-- Smooth Monospaced 120FPS Display -->
+                            <TextBlock Grid.Row="1" 
+                                       Text="{Binding DisplayText}" 
+                                       FontSize="36" 
+                                       FontWeight="Bold" 
+                                       FontFamily="Segoe UI Variable Display"
+                                       Typography.NumeralAlignment="Tabular"
+                                       HorizontalAlignment="Center" 
+                                       Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"/>
+
+                            <!-- Card Toolbar (Play/Pause, Lap, Reset, Mic Toggle, Export) -->
+                            <StackPanel Grid.Row="2" Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center">
+                                <Button Tag="{Binding Id}" Click="StartPauseCard_Click" Style="{StaticResource AccentButtonStyle}">
+                                    <FontIcon Glyph="{Binding PlayPauseGlyph}"/>
+                                </Button>
+                                <Button Tag="{Binding Id}" Click="LapCard_Click" IsEnabled="{Binding IsRunning}">
+                                    <FontIcon Glyph="&#xE7C1;"/>
+                                </Button>
+                                <Button Tag="{Binding Id}" Click="ResetCard_Click">
+                                    <FontIcon Glyph="&#xE895;"/>
+                                </Button>
+                                <ToggleButton Tag="{Binding Id}" IsChecked="{Binding IsAudioTriggerEnabled, Mode=TwoWay}" ToolTipService.ToolTip="Enable Clap / Voice Trigger for this Stopwatch">
+                                    <FontIcon Glyph="&#xE620;"/>
+                                </ToggleButton>
+                                <Button Tag="{Binding Id}" Click="ExportCard_Click" ToolTipService.ToolTip="Export Lap Data">
+                                    <FontIcon Glyph="&#xEDE1;"/>
+                                </Button>
+                            </StackPanel>
+
+                            <!-- Card Lap List with Fluent Icon Badges -->
+                            <ListView Grid.Row="3" ItemsSource="{Binding LapItems}" SelectionMode="None">
+                                <ListView.ItemTemplate>
+                                    <DataTemplate>
+                                        <Grid Padding="4,2" ColumnSpacing="8">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="60"/>
+                                                <ColumnDefinition Width="Auto"/>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="*"/>
+                                            </Grid.ColumnDefinitions>
+
+                                            <TextBlock Grid.Column="0" Text="{Binding FormattedLapNumber}" FontSize="11" FontWeight="SemiBold" FontFamily="Segoe UI Variable Display" Typography.NumeralAlignment="Tabular"/>
+
+                                            <Border Grid.Column="1" Visibility="{Binding IsFastestVisibility}" Background="#107C41" CornerRadius="3" Padding="4,1" Margin="0,0,4,0">
+                                                <FontIcon Glyph="&#xE735;" FontSize="10" Foreground="White" ToolTipService.ToolTip="Fastest Lap"/>
+                                            </Border>
+
+                                            <Border Grid.Column="1" Visibility="{Binding IsSlowestVisibility}" Background="#D13438" CornerRadius="3" Padding="4,1" Margin="0,0,4,0">
+                                                <FontIcon Glyph="&#xE7BA;" FontSize="10" Foreground="White" ToolTipService.ToolTip="Slowest Lap"/>
+                                            </Border>
+
+                                            <TextBlock Grid.Column="2" Text="{Binding FormattedLapTime}" FontSize="11" FontFamily="Segoe UI Variable Display" Typography.NumeralAlignment="Tabular"/>
+                                            <TextBlock Grid.Column="3" Text="{Binding FormattedTotalTime}" FontSize="11" FontFamily="Segoe UI Variable Display" Typography.NumeralAlignment="Tabular" HorizontalAlignment="Right"/>
+                                        </Grid>
+                                    </DataTemplate>
+                                </ListView.ItemTemplate>
+                            </ListView>
+                        </Grid>
+                    </DataTemplate>
+                </GridView.ItemTemplate>
+            </GridView>
+        </StackPanel>
+    </ScrollViewer>
+</Page>
