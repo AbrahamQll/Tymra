@@ -8,6 +8,7 @@ using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
+using System.Threading.Tasks;
 using Tymra.Core;
 using Windows.Devices.Enumeration;
 using Windows.Storage.Pickers;
@@ -27,7 +28,13 @@ namespace Tymra.UI
     public class StopwatchCardViewModel : INotifyPropertyChanged
     {
         public Guid Id { get; set; }
-        public string Name { get; set; } = "Stopwatch";
+
+        private string _name = "Stopwatch";
+        public string Name
+        {
+            get => _name;
+            set { _name = value; OnPropertyChanged(nameof(Name)); }
+        }
 
         private string _displayText = "00:00:00.00";
         public string DisplayText
@@ -181,7 +188,7 @@ namespace Tymra.UI
                         var updated = manager.GetStopwatch(vm.Id);
                         if (updated != null) UpdateVmLaps(vm, updated.Laps);
                     }
-                    PersistSessionToDb(vm.Id);
+                    PersistSessionToDb(vm.Id, vm.Name);
                 }
             }
         }
@@ -225,8 +232,15 @@ namespace Tymra.UI
                         case "Tamam":
                             if (session.IsRunning) manager.Pause(vm.Id);
                             break;
+
+                        case "Reset":
+                        case "Dobareh":
+                            manager.Reset(vm.Id);
+                            vm.DisplayText = "00:00:00.00";
+                            vm.LapItems.Clear();
+                            break;
                     }
-                    PersistSessionToDb(vm.Id);
+                    PersistSessionToDb(vm.Id, vm.Name);
                 }
             }
         }
@@ -236,6 +250,12 @@ namespace Tymra.UI
             base.OnNavigatedTo(e);
             RestoreAndSyncSessionsFromDb();
             _renderTimer.Start();
+
+            // Seamlessly restart audio monitoring upon returning to page
+            if (DeviceComboBox.SelectedItem is DeviceInformation selected)
+            {
+                _ = _micManager.InitializeAudioGraphAsync(selected);
+            }
         }
 
         protected override void OnNavigatedFrom(NavigationEventArgs e)
@@ -277,22 +297,25 @@ namespace Tymra.UI
                 sessions = manager.GetAllStopwatches();
             }
 
-            // Preserve existing card mic settings across refreshes
+            // Preserve existing card mic trigger states across refreshes
             var micStateMap = new Dictionary<Guid, bool>();
+            var nameMap = new Dictionary<Guid, string>();
             foreach (var existingVm in _cardViewModels)
             {
                 micStateMap[existingVm.Id] = existingVm.IsAudioTriggerEnabled;
+                nameMap[existingVm.Id] = existingVm.Name;
             }
 
             _cardViewModels.Clear();
             foreach (var session in sessions)
             {
                 bool wasEnabled = micStateMap.TryGetValue(session.Id, out bool state) && state;
+                string displayName = nameMap.TryGetValue(session.Id, out string? customName) ? customName : session.Name;
 
                 var vm = new StopwatchCardViewModel
                 {
                     Id = session.Id,
-                    Name = session.Name,
+                    Name = displayName,
                     IsRunning = session.IsRunning,
                     IsAudioTriggerEnabled = wasEnabled,
                     PlayPauseGlyph = session.IsRunning ? "\uE769" : "\uE768"
@@ -305,7 +328,7 @@ namespace Tymra.UI
             }
         }
 
-        private void PersistSessionToDb(Guid id)
+        private void PersistSessionToDb(Guid id, string? overrideName = null)
         {
             var manager = MainWindow.Current?.MultiStopwatchEngine;
             var repo = MainWindow.Current?.StopwatchRepository;
@@ -315,7 +338,8 @@ namespace Tymra.UI
             if (session != null)
             {
                 long nowUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-                repo.SaveSession(session, nowUnix);
+                var toSave = string.IsNullOrWhiteSpace(overrideName) ? session : session with { Name = overrideName };
+                repo.SaveSession(toSave, nowUnix);
             }
         }
 
@@ -324,21 +348,23 @@ namespace Tymra.UI
             var manager = MainWindow.Current?.MultiStopwatchEngine;
             if (manager == null) return;
 
+            // Only format and re-render cards that are actively running (zero idle CPU waste)
             foreach (var vm in _cardViewModels)
             {
-                var session = manager.GetStopwatch(vm.Id);
-                if (session != null)
+                if (vm.IsRunning)
                 {
-                    vm.IsRunning = session.IsRunning;
-                    vm.PlayPauseGlyph = session.IsRunning ? "\uE769" : "\uE768";
-                    UpdateVmDisplay(vm, session.TotalElapsed);
+                    var session = manager.GetStopwatch(vm.Id);
+                    if (session != null)
+                    {
+                        UpdateVmDisplay(vm, session.TotalElapsed);
+                    }
                 }
             }
         }
 
         private static void UpdateVmDisplay(StopwatchCardViewModel vm, TimeSpan total)
         {
-            vm.DisplayText = $"{total.Hours:D2}:{total.Minutes:D2}:{total.Seconds:D2}.{total.Milliseconds / 10:D2}";
+            vm.DisplayText = total.ToString(@"hh\:mm\:ss\.ff");
         }
 
         private static void UpdateVmLaps(StopwatchCardViewModel vm, IReadOnlyList<LapEntry> laps)
@@ -347,8 +373,8 @@ namespace Tymra.UI
             for (int i = laps.Count - 1; i >= 0; i--)
             {
                 var lap = laps[i];
-                string lapTimeStr = $"{lap.LapDuration.Hours:D2}:{lap.LapDuration.Minutes:D2}:{lap.LapDuration.Seconds:D2}.{lap.LapDuration.Milliseconds / 10:D2}";
-                string totalTimeStr = $"{lap.TotalDuration.Hours:D2}:{lap.TotalDuration.Minutes:D2}:{lap.TotalDuration.Seconds:D2}.{lap.TotalDuration.Milliseconds / 10:D2}";
+                string lapTimeStr = lap.LapDuration.ToString(@"hh\:mm\:ss\.ff");
+                string totalTimeStr = lap.TotalDuration.ToString(@"hh\:mm\:ss\.ff");
 
                 vm.LapItems.Add(new LapDisplayItem(
                     LapNumber: lap.LapNumber,
@@ -361,14 +387,29 @@ namespace Tymra.UI
             }
         }
 
+        private void NameTextBox_LostFocus(object sender, RoutedEventArgs e)
+        {
+            if (sender is TextBox tb && tb.Tag is Guid id)
+            {
+                string newName = string.IsNullOrWhiteSpace(tb.Text) ? "Stopwatch" : tb.Text.Trim();
+                var vm = FindVm(id);
+                if (vm != null)
+                {
+                    vm.Name = newName;
+                }
+                PersistSessionToDb(id, newName);
+            }
+        }
+
         private void AddStopwatchButton_Click(object sender, RoutedEventArgs e)
         {
             var manager = MainWindow.Current?.MultiStopwatchEngine;
             if (manager == null) return;
 
             int count = manager.GetAllStopwatches().Count + 1;
-            Guid id = manager.CreateStopwatch($"Stopwatch {count}");
-            PersistSessionToDb(id);
+            string name = $"Stopwatch {count}";
+            Guid id = manager.CreateStopwatch(name);
+            PersistSessionToDb(id, name);
             SyncCardsFromEngine();
         }
 
@@ -390,12 +431,24 @@ namespace Tymra.UI
             {
                 var manager = MainWindow.Current?.MultiStopwatchEngine;
                 var session = manager?.GetStopwatch(id);
-                if (manager == null || session == null) return;
+                var vm = FindVm(id);
+                if (manager == null || session == null || vm == null) return;
 
-                if (!session.IsRunning) manager.Start(id);
-                else manager.Pause(id);
+                if (!session.IsRunning)
+                {
+                    manager.Start(id);
+                    vm.IsRunning = true;
+                    vm.PlayPauseGlyph = "\uE769";
+                }
+                else
+                {
+                    manager.Pause(id);
+                    vm.IsRunning = false;
+                    vm.PlayPauseGlyph = "\uE768";
+                    UpdateVmDisplay(vm, manager.GetStopwatch(id)?.TotalElapsed ?? TimeSpan.Zero);
+                }
 
-                PersistSessionToDb(id);
+                PersistSessionToDb(id, vm.Name);
             }
         }
 
@@ -411,7 +464,7 @@ namespace Tymra.UI
                 if (session != null && vm != null)
                 {
                     UpdateVmLaps(vm, session.Laps);
-                    PersistSessionToDb(id);
+                    PersistSessionToDb(id, vm.Name);
                 }
             }
         }
@@ -426,10 +479,12 @@ namespace Tymra.UI
                 var vm = FindVm(id);
                 if (vm != null)
                 {
+                    vm.IsRunning = false;
+                    vm.PlayPauseGlyph = "\uE768";
                     vm.DisplayText = "00:00:00.00";
                     vm.LapItems.Clear();
+                    PersistSessionToDb(id, vm.Name);
                 }
-                PersistSessionToDb(id);
             }
         }
 
@@ -443,6 +498,10 @@ namespace Tymra.UI
                 var session = manager.GetStopwatch(id);
                 if (session == null || session.Laps.Count == 0) return;
 
+                var vm = FindVm(id);
+                string exportName = vm?.Name ?? session.Name;
+                var sessionToExport = session with { Name = exportName };
+
                 var savePicker = new FileSavePicker();
                 IntPtr hwnd = WindowNative.GetWindowHandle(MainWindow.Current);
                 InitializeWithWindow.Initialize(savePicker, hwnd);
@@ -453,7 +512,7 @@ namespace Tymra.UI
                 savePicker.FileTypeChoices.Add("JSON Document", new List<string> { ".json" });
                 savePicker.FileTypeChoices.Add("Garmin TCX Activity", new List<string> { ".tcx" });
 
-                savePicker.SuggestedFileName = $"{session.Name}_Laps_{DateTime.Now:yyyyMMdd}";
+                savePicker.SuggestedFileName = $"{exportName}_Laps_{DateTime.Now:yyyyMMdd}";
 
                 var file = await savePicker.PickSaveFileAsync();
                 if (file != null)
@@ -461,10 +520,10 @@ namespace Tymra.UI
                     string ext = Path.GetExtension(file.Path).ToLowerInvariant();
                     string content = ext switch
                     {
-                        ".json" => StopwatchExporter.ExportToJson(session),
-                        ".tcx" => StopwatchExporter.ExportToTcx(session),
-                        ".html" => StopwatchExporter.ExportToHtmlReport(session),
-                        _ => StopwatchExporter.ExportToCsv(session)
+                        ".json" => StopwatchExporter.ExportToJson(sessionToExport),
+                        ".tcx" => StopwatchExporter.ExportToTcx(sessionToExport),
+                        ".html" => StopwatchExporter.ExportToHtmlReport(sessionToExport),
+                        _ => StopwatchExporter.ExportToCsv(sessionToExport)
                     };
 
                     await File.WriteAllTextAsync(file.Path, content, System.Text.Encoding.UTF8);

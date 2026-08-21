@@ -65,12 +65,15 @@ public class StopwatchEngine
         {
             double totalSec = totalElapsed.TotalSeconds;
             _accumulatedTicks = (long)(totalSec * System.Diagnostics.Stopwatch.Frequency);
-            _lastLapTicks = _accumulatedTicks;
             _lapDurationTicks.Clear();
 
+            // Correctly set split anchor to the sum of past laps
+            _lastLapTicks = 0;
             foreach (var lap in laps)
             {
-                _lapDurationTicks.Add((long)(lap.LapDuration.TotalSeconds * System.Diagnostics.Stopwatch.Frequency));
+                long ticks = (long)(lap.LapDuration.TotalSeconds * System.Diagnostics.Stopwatch.Frequency);
+                _lapDurationTicks.Add(ticks);
+                _lastLapTicks += ticks;
             }
 
             if (isRunning)
@@ -104,17 +107,15 @@ public class StopwatchEngine
     {
         lock (_lock)
         {
-            if (!IsRunning && _accumulatedTicks == 0)
+            // Only allow lap recording when the stopwatch is actively running
+            if (!IsRunning)
             {
                 return null;
             }
 
             long totalTicks = _accumulatedTicks;
-            if (IsRunning)
-            {
-                long current = MonotonicClock.GetTimestampTicks();
-                totalTicks += (current - _startTicks);
-            }
+            long current = MonotonicClock.GetTimestampTicks();
+            totalTicks += (current - _startTicks);
 
             long currentLapTicks = totalTicks - _lastLapTicks;
             _lastLapTicks = totalTicks;
@@ -145,14 +146,17 @@ public class StopwatchEngine
                 }
             }
 
+            // Only mark fastest/slowest when there is actual variation across laps
+            bool hasVariation = (_lapDurationTicks.Count >= 2) && (minTicks != maxTicks);
+
             long accumulated = 0;
             for (int i = 0; i < _lapDurationTicks.Count; i++)
             {
                 long lapTicks = _lapDurationTicks[i];
                 accumulated += lapTicks;
 
-                bool isFastest = (_lapDurationTicks.Count >= 2) && (lapTicks == minTicks);
-                bool isSlowest = (_lapDurationTicks.Count >= 2) && (lapTicks == maxTicks && minTicks != maxTicks);
+                bool isFastest = hasVariation && (lapTicks == minTicks);
+                bool isSlowest = hasVariation && (lapTicks == maxTicks);
 
                 double lapSec = MonotonicClock.GetElapsedSeconds(0, lapTicks);
                 double totalSec = MonotonicClock.GetElapsedSeconds(0, accumulated);

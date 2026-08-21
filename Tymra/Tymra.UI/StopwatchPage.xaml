@@ -19,14 +19,14 @@
 
                 <Button x:Name="AddStopwatchButton" Grid.Column="1" Click="AddStopwatchButton_Click" Style="{StaticResource AccentButtonStyle}" VerticalAlignment="Center">
                     <StackPanel Orientation="Horizontal" Spacing="8">
-                        <FontIcon Glyph="&#xE710;"/>
+                        <FontIcon Glyph="&#xE710;" FontSize="12"/>
                         <TextBlock Text="Add Stopwatch"/>
                     </StackPanel>
                 </Button>
             </Grid>
 
-            <!-- Restored Microphone Management Panel -->
-            <Expander Header="Microphone &amp; Voice/Clap Trigger Controls" ExpandDirection="Down" HorizontalAlignment="Stretch" CornerRadius="8" IsExpanded="True">
+            <!-- Microphone & Voice/Clap Controls Panel -->
+            <Expander Header="Microphone &amp; Voice/Clap Trigger Controls" ExpandDirection="Down" HorizontalAlignment="Stretch" CornerRadius="8" IsExpanded="False">
                 <StackPanel Spacing="12" Padding="8">
                     <Grid ColumnSpacing="12">
                         <Grid.ColumnDefinitions>
@@ -39,7 +39,7 @@
 
                     <StackPanel Spacing="4">
                         <TextBlock Text="Real-time Audio Signal Level" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
-                        <ProgressBar x:Name="AudioLevelMeter" Minimum="0" Maximum="100" Height="10" CornerRadius="5" Value="0" Foreground="{ThemeResource AccentFillColorDefaultBrush}"/>
+                        <ProgressBar x:Name="AudioLevelMeter" Minimum="0" Maximum="100" Height="8" CornerRadius="4" Value="0" Foreground="{ThemeResource AccentFillColorDefaultBrush}"/>
                     </StackPanel>
 
                     <Grid ColumnSpacing="16">
@@ -71,7 +71,7 @@
                 </StackPanel>
             </Expander>
 
-            <!-- Auto-Arranging & Fluid Reflowing Grid View with Fluent Theme Transitions -->
+            <!-- Grid View with Fluent Transitions -->
             <GridView x:Name="StopwatchGridView" SelectionMode="None" HorizontalAlignment="Stretch">
                 <GridView.ItemContainerTransitions>
                     <TransitionCollection>
@@ -94,19 +94,26 @@
                                 <RowDefinition Height="160"/>
                             </Grid.RowDefinitions>
 
-                            <!-- Card Header & Delete -->
+                            <!-- Card Header (Editable Title & Delete) -->
                             <Grid Grid.Row="0">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*"/>
                                     <ColumnDefinition Width="Auto"/>
                                 </Grid.ColumnDefinitions>
-                                <TextBlock Text="{Binding Name}" FontWeight="Bold" FontSize="16" VerticalAlignment="Center"/>
-                                <Button Grid.Column="1" Tag="{Binding Id}" Click="DeleteCardButton_Click" ToolTipService.ToolTip="Delete Stopwatch">
+                                <TextBox Text="{Binding Name, Mode=TwoWay}" 
+                                         Tag="{Binding Id}" 
+                                         LostFocus="NameTextBox_LostFocus" 
+                                         FontWeight="Bold" 
+                                         FontSize="16" 
+                                         BorderThickness="0" 
+                                         Background="Transparent" 
+                                         VerticalAlignment="Center"/>
+                                <Button Grid.Column="1" Tag="{Binding Id}" Click="DeleteCardButton_Click" ToolTipService.ToolTip="Delete Stopwatch" Width="32" Height="32" Padding="0" CornerRadius="16" HorizontalContentAlignment="Center" VerticalContentAlignment="Center">
                                     <FontIcon Glyph="&#xE74D;" FontSize="12"/>
                                 </Button>
                             </Grid>
 
-                            <!-- Smooth Monospaced 120FPS Display -->
+                            <!-- Monospaced Tabular Elapsed Time Display -->
                             <TextBlock Grid.Row="1" 
                                        Text="{Binding DisplayText}" 
                                        FontSize="36" 
@@ -116,49 +123,54 @@
                                        HorizontalAlignment="Center" 
                                        Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"/>
 
-                            <!-- Card Toolbar (Play/Pause, Lap, Reset, Mic Toggle, Export) -->
+                            <!-- Card Toolbar (Play/Pause, Lap, Reset, Mic Toggle, Export) with zero padding & centered glyphs -->
                             <StackPanel Grid.Row="2" Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center">
-                                <Button Tag="{Binding Id}" Click="StartPauseCard_Click" Style="{StaticResource AccentButtonStyle}">
-                                    <FontIcon Glyph="{Binding PlayPauseGlyph}"/>
+                                <Button Tag="{Binding Id}" Click="StartPauseCard_Click" Style="{StaticResource AccentButtonStyle}" Width="40" Height="40" Padding="0" CornerRadius="20" HorizontalContentAlignment="Center" VerticalContentAlignment="Center">
+                                    <FontIcon Glyph="{Binding PlayPauseGlyph}" FontSize="14"/>
                                 </Button>
-                                <Button Tag="{Binding Id}" Click="LapCard_Click" IsEnabled="{Binding IsRunning}">
-                                    <FontIcon Glyph="&#xE7C1;"/>
+
+                                <Button Tag="{Binding Id}" Click="LapCard_Click" IsEnabled="{Binding IsRunning}" Width="40" Height="40" Padding="0" CornerRadius="20" HorizontalContentAlignment="Center" VerticalContentAlignment="Center" ToolTipService.ToolTip="Record Split Lap">
+                                    <FontIcon Glyph="&#xE7C1;" FontSize="14"/>
                                 </Button>
-                                <Button Tag="{Binding Id}" Click="ResetCard_Click">
-                                    <FontIcon Glyph="&#xE895;"/>
+
+                                <Button Tag="{Binding Id}" Click="ResetCard_Click" Width="40" Height="40" Padding="0" CornerRadius="20" HorizontalContentAlignment="Center" VerticalContentAlignment="Center" ToolTipService.ToolTip="Reset Stopwatch">
+                                    <FontIcon Glyph="&#xE895;" FontSize="14"/>
                                 </Button>
-                                <ToggleButton Tag="{Binding Id}" IsChecked="{Binding IsAudioTriggerEnabled, Mode=TwoWay}" ToolTipService.ToolTip="Enable Clap / Voice Trigger for this Stopwatch">
-                                    <FontIcon Glyph="&#xE620;"/>
+
+                                <ToggleButton Tag="{Binding Id}" IsChecked="{Binding IsAudioTriggerEnabled, Mode=TwoWay}" Width="40" Height="40" Padding="0" CornerRadius="20" HorizontalContentAlignment="Center" VerticalContentAlignment="Center" ToolTipService.ToolTip="Enable Clap / Voice Trigger for this Stopwatch">
+                                    <FontIcon Glyph="&#xE720;" FontSize="14"/>
                                 </ToggleButton>
-                                <Button Tag="{Binding Id}" Click="ExportCard_Click" ToolTipService.ToolTip="Export Lap Data">
-                                    <FontIcon Glyph="&#xEDE1;"/>
+
+                                <Button Tag="{Binding Id}" Click="ExportCard_Click" Width="40" Height="40" Padding="0" CornerRadius="20" HorizontalContentAlignment="Center" VerticalContentAlignment="Center" ToolTipService.ToolTip="Export Lap Data">
+                                    <FontIcon Glyph="&#xE896;" FontSize="14"/>
                                 </Button>
                             </StackPanel>
 
-                            <!-- Card Lap List with Fluent Icon Badges -->
+                            <!-- Card Lap List with Fixed-Width Badge Alignment -->
                             <ListView Grid.Row="3" ItemsSource="{Binding LapItems}" SelectionMode="None">
                                 <ListView.ItemTemplate>
                                     <DataTemplate>
-                                        <Grid Padding="4,2" ColumnSpacing="8">
+                                        <Grid Padding="4,2" ColumnSpacing="6">
                                             <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="60"/>
-                                                <ColumnDefinition Width="Auto"/>
+                                                <ColumnDefinition Width="52"/>
+                                                <ColumnDefinition Width="26"/>
                                                 <ColumnDefinition Width="*"/>
                                                 <ColumnDefinition Width="*"/>
                                             </Grid.ColumnDefinitions>
 
-                                            <TextBlock Grid.Column="0" Text="{Binding FormattedLapNumber}" FontSize="11" FontWeight="SemiBold" FontFamily="Segoe UI Variable Display" Typography.NumeralAlignment="Tabular"/>
+                                            <TextBlock Grid.Column="0" Text="{Binding FormattedLapNumber}" FontSize="11" FontWeight="SemiBold" FontFamily="Segoe UI Variable Display" Typography.NumeralAlignment="Tabular" VerticalAlignment="Center"/>
 
-                                            <Border Grid.Column="1" Visibility="{Binding IsFastestVisibility}" Background="#107C41" CornerRadius="3" Padding="4,1" Margin="0,0,4,0">
-                                                <FontIcon Glyph="&#xE735;" FontSize="10" Foreground="White" ToolTipService.ToolTip="Fastest Lap"/>
+                                            <!-- Centered Fixed-Width Badges -->
+                                            <Border Grid.Column="1" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="{Binding IsFastestVisibility}" Background="#107C41" CornerRadius="3" Padding="4,1">
+                                                <FontIcon Glyph="&#xE735;" FontSize="9" Foreground="White" ToolTipService.ToolTip="Fastest Lap"/>
                                             </Border>
 
-                                            <Border Grid.Column="1" Visibility="{Binding IsSlowestVisibility}" Background="#D13438" CornerRadius="3" Padding="4,1" Margin="0,0,4,0">
-                                                <FontIcon Glyph="&#xE7BA;" FontSize="10" Foreground="White" ToolTipService.ToolTip="Slowest Lap"/>
+                                            <Border Grid.Column="1" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="{Binding IsSlowestVisibility}" Background="#D13438" CornerRadius="3" Padding="4,1">
+                                                <FontIcon Glyph="&#xE7BA;" FontSize="9" Foreground="White" ToolTipService.ToolTip="Slowest Lap"/>
                                             </Border>
 
-                                            <TextBlock Grid.Column="2" Text="{Binding FormattedLapTime}" FontSize="11" FontFamily="Segoe UI Variable Display" Typography.NumeralAlignment="Tabular"/>
-                                            <TextBlock Grid.Column="3" Text="{Binding FormattedTotalTime}" FontSize="11" FontFamily="Segoe UI Variable Display" Typography.NumeralAlignment="Tabular" HorizontalAlignment="Right"/>
+                                            <TextBlock Grid.Column="2" Text="{Binding FormattedLapTime}" FontSize="11" FontFamily="Segoe UI Variable Display" Typography.NumeralAlignment="Tabular" VerticalAlignment="Center"/>
+                                            <TextBlock Grid.Column="3" Text="{Binding FormattedTotalTime}" FontSize="11" FontFamily="Segoe UI Variable Display" Typography.NumeralAlignment="Tabular" HorizontalAlignment="Right" VerticalAlignment="Center"/>
                                         </Grid>
                                     </DataTemplate>
                                 </ListView.ItemTemplate>
