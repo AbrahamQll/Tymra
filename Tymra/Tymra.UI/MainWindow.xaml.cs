@@ -27,6 +27,16 @@ namespace Tymra.UI
             this.InitializeComponent();
             Current = this;
 
+            IntPtr hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
+            var windowId = Microsoft.UI.Win32Interop.GetWindowIdFromWindow(hwnd);
+            var appWindow = Microsoft.UI.Windowing.AppWindow.GetFromWindowId(windowId);
+
+            string iconPath = System.IO.Path.Combine(System.AppContext.BaseDirectory, "Assets", "AppIcon.ico");
+            if (System.IO.File.Exists(iconPath))
+            {
+                appWindow.SetIcon(iconPath);
+            }
+
             this.SystemBackdrop = new MicaBackdrop();
 
             MultiStopwatchEngine = new MultiStopwatchEngine();

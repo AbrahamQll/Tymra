@@ -2,7 +2,8 @@
   <Project Path="Tymra.Core.Tests/Tymra.Core.Tests.csproj" />
   <Project Path="Tymra.Core/Tymra.Core.csproj" />
   <Project Path="Tymra.UI/Tymra.UI.csproj">
-    <Platform Project="x86" />
+    <Platform Solution="Debug|*" Project="x64" />
+    <Platform Solution="Release|*" Project="x86" />
     <Deploy Solution="Debug|*" />
   </Project>
 </Solution>
