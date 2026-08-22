@@ -20,13 +20,13 @@
 
                 <Button x:Name="AddTimerButton" Grid.Column="1" Click="AddTimerButton_Click" Style="{StaticResource AccentButtonStyle}" VerticalAlignment="Center">
                     <StackPanel Orientation="Horizontal" Spacing="8">
-                        <FontIcon Glyph="&#xE710;" FontSize="14"/>
-                        <TextBlock Text="Add Timer" FontSize="14"/>
+                        <FontIcon Glyph="&#xE710;" FontSize="12"/>
+                        <TextBlock Text="Add Timer"/>
                     </StackPanel>
                 </Button>
             </Grid>
 
-            <!-- Cards Grid View -->
+            <!-- Timers GridView -->
             <GridView x:Name="TimersGridView" SelectionMode="None" HorizontalAlignment="Stretch">
                 <GridView.ItemContainerTransitions>
                     <TransitionCollection>
@@ -41,7 +41,7 @@
                 </GridView.ItemsPanel>
                 <GridView.ItemTemplate>
                     <DataTemplate>
-                        <Grid Width="310" Margin="0,0,16,16" Padding="16" Background="{ThemeResource LayerOnMicaBaseAltFillColorDefaultBrush}" CornerRadius="12" BorderThickness="1" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" RowSpacing="12">
+                        <Grid Width="320" Margin="0,0,16,16" Padding="16" Background="{ThemeResource LayerOnMicaBaseAltFillColorDefaultBrush}" CornerRadius="12" BorderThickness="2" BorderBrush="{Binding CardBorderBrush}" RowSpacing="12">
                             <Grid.RowDefinitions>
                                 <RowDefinition Height="Auto"/>
                                 <RowDefinition Height="Auto"/>
@@ -50,52 +50,103 @@
                                 <RowDefinition Height="Auto"/>
                             </Grid.RowDefinitions>
 
-                            <!-- Editable Header Title & Delete Button -->
+                            <!-- Editable Title & Delete -->
                             <Grid Grid.Row="0">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*"/>
                                     <ColumnDefinition Width="Auto"/>
                                 </Grid.ColumnDefinitions>
                                 <TextBox Text="{Binding Title, Mode=TwoWay}" Tag="{Binding Id}" LostFocus="TitleTextBox_LostFocus" FontWeight="Bold" FontSize="16" BorderThickness="0" Background="Transparent" VerticalAlignment="Center"/>
-                                <Button Grid.Column="1" Tag="{Binding Id}" Click="DeleteTimer_Click" Width="32" Height="32" Padding="0" CornerRadius="16" ToolTipService.ToolTip="Delete Timer">
+                                <Button Grid.Column="1" Tag="{Binding Id}" Click="DeleteTimer_Click" Width="32" Height="32" Padding="0" CornerRadius="16" HorizontalContentAlignment="Center" VerticalContentAlignment="Center" ToolTipService.ToolTip="Delete Timer">
                                     <FontIcon Glyph="&#xE74D;" FontSize="12"/>
                                 </Button>
                             </Grid>
 
-                            <!-- ProgressRing & Monospaced Remaining Time -->
-                            <Grid Grid.Row="1" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,4">
-                                <ProgressRing Minimum="0" Maximum="100" Value="{Binding ProgressPercentage}" Width="150" Height="150" IsIndeterminate="False" Foreground="{Binding StatusBrush}"/>
-                                <TextBlock Text="{Binding FormattedRemainingTime}" 
-                                           FontSize="22" 
-                                           FontWeight="Bold" 
-                                           FontFamily="Segoe UI Variable Display"
-                                           Typography.NumeralAlignment="Tabular"
-                                           HorizontalAlignment="Center" 
-                                           VerticalAlignment="Center"
-                                           Foreground="{Binding StatusBrush}"/>
+                            <!-- Central Dial / Progress Display -->
+                            <Grid Grid.Row="1" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,2" Width="170" Height="170">
+                                <ProgressRing Value="{Binding ProgressPercentage}" Minimum="0" Maximum="100" Width="170" Height="170" IsIndeterminate="False" Foreground="{Binding StatusBrush}"/>
+
+                                <!-- Active Running View -->
+                                <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="2" Visibility="{Binding RunningDisplayVisibility}">
+                                    <TextBlock Text="{Binding FormattedRemainingTime}" 
+                                               FontSize="28" 
+                                               FontWeight="Bold" 
+                                               FontFamily="Segoe UI Variable Display"
+                                               Typography.NumeralAlignment="Tabular"
+                                               HorizontalAlignment="Center" 
+                                               Foreground="{Binding StatusBrush}"/>
+                                    <TextBlock Text="{Binding StatusLabel}" 
+                                               FontSize="11" 
+                                               FontWeight="SemiBold" 
+                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" 
+                                               HorizontalAlignment="Center"/>
+                                </StackPanel>
+
+                                <!-- Intuitive Touch/Click Stepper (Visible when Ready/Paused) -->
+                                <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="0" Visibility="{Binding StepperVisibility}">
+                                    <!-- Increment Buttons -->
+                                    <StackPanel Orientation="Horizontal" Spacing="16" HorizontalAlignment="Center">
+                                        <Button Tag="{Binding Id}" Click="IncHours_Click" Width="28" Height="24" Padding="0" CornerRadius="4" ToolTipService.ToolTip="+1 Hour">
+                                            <FontIcon Glyph="&#xE70E;" FontSize="10"/>
+                                        </Button>
+                                        <Button Tag="{Binding Id}" Click="IncMinutes_Click" Width="28" Height="24" Padding="0" CornerRadius="4" ToolTipService.ToolTip="+1 Minute">
+                                            <FontIcon Glyph="&#xE70E;" FontSize="10"/>
+                                        </Button>
+                                        <Button Tag="{Binding Id}" Click="IncSeconds_Click" Width="28" Height="24" Padding="0" CornerRadius="4" ToolTipService.ToolTip="+5 Seconds">
+                                            <FontIcon Glyph="&#xE70E;" FontSize="10"/>
+                                        </Button>
+                                    </StackPanel>
+
+                                    <!-- Digits Display -->
+                                    <StackPanel Orientation="Horizontal" Spacing="4" HorizontalAlignment="Center" Margin="0,2">
+                                        <TextBlock Text="{Binding HoursDisplay}" FontSize="22" FontWeight="Bold" FontFamily="Segoe UI Variable Display" Typography.NumeralAlignment="Tabular"/>
+                                        <TextBlock Text=":" FontSize="18" FontWeight="Bold" Margin="0,0,0,2"/>
+                                        <TextBlock Text="{Binding MinutesDisplay}" FontSize="22" FontWeight="Bold" FontFamily="Segoe UI Variable Display" Typography.NumeralAlignment="Tabular"/>
+                                        <TextBlock Text=":" FontSize="18" FontWeight="Bold" Margin="0,0,0,2"/>
+                                        <TextBlock Text="{Binding SecondsDisplay}" FontSize="22" FontWeight="Bold" FontFamily="Segoe UI Variable Display" Typography.NumeralAlignment="Tabular"/>
+                                    </StackPanel>
+
+                                    <!-- Decrement Buttons -->
+                                    <StackPanel Orientation="Horizontal" Spacing="16" HorizontalAlignment="Center">
+                                        <Button Tag="{Binding Id}" Click="DecHours_Click" Width="28" Height="24" Padding="0" CornerRadius="4" ToolTipService.ToolTip="-1 Hour">
+                                            <FontIcon Glyph="&#xE70D;" FontSize="10"/>
+                                        </Button>
+                                        <Button Tag="{Binding Id}" Click="DecMinutes_Click" Width="28" Height="24" Padding="0" CornerRadius="4" ToolTipService.ToolTip="-1 Minute">
+                                            <FontIcon Glyph="&#xE70D;" FontSize="10"/>
+                                        </Button>
+                                        <Button Tag="{Binding Id}" Click="DecSeconds_Click" Width="28" Height="24" Padding="0" CornerRadius="4" ToolTipService.ToolTip="-5 Seconds">
+                                            <FontIcon Glyph="&#xE70D;" FontSize="10"/>
+                                        </Button>
+                                    </StackPanel>
+                                </StackPanel>
                             </Grid>
 
-                            <!-- Time Stepper / Editor (Days, Hours, Minutes, Seconds) -->
+                            <!-- 1-Tap Quick Presets Bar (Replaces manual typing) -->
                             <StackPanel Grid.Row="2" Orientation="Horizontal" Spacing="4" HorizontalAlignment="Center">
-                                <NumberBox Value="{Binding Days, Mode=TwoWay}" Minimum="0" Maximum="9999" Header="Days" Width="64" SmallChange="1" ValueChanged="TimeInput_ValueChanged" Tag="{Binding Id}"/>
-                                <NumberBox Value="{Binding Hours, Mode=TwoWay}" Minimum="0" Maximum="23" Header="Hrs" Width="58" SmallChange="1" ValueChanged="TimeInput_ValueChanged" Tag="{Binding Id}"/>
-                                <NumberBox Value="{Binding Minutes, Mode=TwoWay}" Minimum="0" Maximum="59" Header="Min" Width="58" SmallChange="1" ValueChanged="TimeInput_ValueChanged" Tag="{Binding Id}"/>
-                                <NumberBox Value="{Binding Seconds, Mode=TwoWay}" Minimum="0" Maximum="59" Header="Sec" Width="58" SmallChange="1" ValueChanged="TimeInput_ValueChanged" Tag="{Binding Id}"/>
+                                <Button Tag="{Binding Id}" Click="Preset1m_Click" Content="1m" FontSize="11" Padding="6,2" CornerRadius="10"/>
+                                <Button Tag="{Binding Id}" Click="Preset5m_Click" Content="5m" FontSize="11" Padding="6,2" CornerRadius="10"/>
+                                <Button Tag="{Binding Id}" Click="Preset15m_Click" Content="15m" FontSize="11" Padding="6,2" CornerRadius="10"/>
+                                <Button Tag="{Binding Id}" Click="Preset25m_Click" Content="25m" FontSize="11" Padding="6,2" CornerRadius="10" Style="{StaticResource AccentButtonStyle}"/>
+                                <Button Tag="{Binding Id}" Click="Preset45m_Click" Content="45m" FontSize="11" Padding="6,2" CornerRadius="10"/>
+                                <Button Tag="{Binding Id}" Click="Preset1h_Click" Content="1h" FontSize="11" Padding="6,2" CornerRadius="10"/>
                             </StackPanel>
 
-                            <!-- Toolbar: Start/Pause & Reset Buttons -->
-                            <StackPanel Grid.Row="3" Orientation="Horizontal" Spacing="16" HorizontalAlignment="Center">
-                                <Button Tag="{Binding Id}" Click="StartPauseTimer_Click" Style="{StaticResource AccentButtonStyle}" Width="48" Height="48" CornerRadius="24">
-                                    <FontIcon Glyph="{Binding PlayPauseGlyph}" FontSize="18"/>
+                            <!-- Toolbar: Start/Pause, Reset, and Ringing Dismiss Button -->
+                            <StackPanel Grid.Row="3" Orientation="Horizontal" Spacing="12" HorizontalAlignment="Center">
+                                <Button Tag="{Binding Id}" Click="StartPauseTimer_Click" Style="{StaticResource AccentButtonStyle}" Width="44" Height="44" Padding="0" CornerRadius="22" HorizontalContentAlignment="Center" VerticalContentAlignment="Center">
+                                    <FontIcon Glyph="{Binding PlayPauseGlyph}" FontSize="16"/>
                                 </Button>
-                                <Button Tag="{Binding Id}" Click="ResetTimer_Click" Width="48" Height="48" CornerRadius="24" ToolTipService.ToolTip="Reset Timer">
-                                    <FontIcon Glyph="&#xE895;" FontSize="18"/>
+                                <Button Tag="{Binding Id}" Click="ResetTimer_Click" Width="44" Height="44" Padding="0" CornerRadius="22" HorizontalContentAlignment="Center" VerticalContentAlignment="Center" ToolTipService.ToolTip="Reset Timer">
+                                    <FontIcon Glyph="&#xE895;" FontSize="16"/>
+                                </Button>
+                                <Button Tag="{Binding Id}" Click="DismissRinging_Click" Visibility="{Binding DismissButtonVisibility}" Background="#D13438" Foreground="White" Width="44" Height="44" Padding="0" CornerRadius="22" HorizontalContentAlignment="Center" VerticalContentAlignment="Center" ToolTipService.ToolTip="Silence Alarm">
+                                    <FontIcon Glyph="&#xEA8F;" FontSize="16"/>
                                 </Button>
                             </StackPanel>
 
-                            <!-- Per-Card Sound Selector ComboBox -->
-                            <StackPanel Grid.Row="4" Spacing="4">
-                                <TextBlock Text="Alert Tone" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                            <!-- Alert Tone Selector -->
+                            <StackPanel Grid.Row="4" Spacing="2">
+                                <TextBlock Text="Alert Tone" FontSize="10" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
                                 <ComboBox Tag="{Binding Id}" ItemsSource="{Binding AvailableSounds}" SelectedItem="{Binding SelectedSound, Mode=TwoWay}" SelectionChanged="SoundComboBox_SelectionChanged" HorizontalAlignment="Stretch"/>
                             </StackPanel>
                         </Grid>
