@@ -19,6 +19,7 @@ namespace Tymra.UI
         public TimeEntryRepository Repository { get; }
         public StopwatchPersistenceRepository StopwatchRepository { get; }
         public PipelinePersistenceRepository PipelineRepository { get; }
+        public TimerPersistenceRepository TimerRepository { get; }
         public TaskTimerManager TaskTimerManager { get; }
         public TaskTimerManager TimerManager => TaskTimerManager;
 
@@ -26,16 +27,6 @@ namespace Tymra.UI
         {
             this.InitializeComponent();
             Current = this;
-
-            IntPtr hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
-            var windowId = Microsoft.UI.Win32Interop.GetWindowIdFromWindow(hwnd);
-            var appWindow = Microsoft.UI.Windowing.AppWindow.GetFromWindowId(windowId);
-
-            string iconPath = System.IO.Path.Combine(System.AppContext.BaseDirectory, "Assets", "AppIcon.ico");
-            if (System.IO.File.Exists(iconPath))
-            {
-                appWindow.SetIcon(iconPath);
-            }
 
             this.SystemBackdrop = new MicaBackdrop();
 
@@ -51,13 +42,14 @@ namespace Tymra.UI
             Repository = new TimeEntryRepository(dbPath);
             StopwatchRepository = new StopwatchPersistenceRepository(dbPath);
             PipelineRepository = new PipelinePersistenceRepository(dbPath);
+            TimerRepository = new TimerPersistenceRepository(dbPath);
             TaskTimerManager = new TaskTimerManager(Repository);
         }
 
         private void NavView_Loaded(object sender, RoutedEventArgs e)
         {
-            NavView.SelectedItem = NavView.MenuItems[0];
-            ContentFrame.Navigate(typeof(FocusPage));
+            NavView.SelectedItem = NavView.MenuItems[1]; // Select Timers by default
+            ContentFrame.Navigate(typeof(TimerPage));
         }
 
         private void NavView_ItemInvoked(NavigationView sender, NavigationViewItemInvokedEventArgs args)

@@ -70,6 +70,16 @@ public static class DatabaseInitializer
                 TargetNodeId TEXT NOT NULL,
                 PRIMARY KEY(SourceNodeId, TargetNodeId)
             );
+
+            CREATE TABLE IF NOT EXISTS CountdownTimers (
+                Id TEXT PRIMARY KEY,
+                Title TEXT NOT NULL,
+                InitialDurationSeconds REAL NOT NULL,
+                RemainingDurationSeconds REAL NOT NULL,
+                StartTimestampUnix INTEGER NOT NULL,
+                IsRunning INTEGER NOT NULL DEFAULT 0,
+                SoundName TEXT NOT NULL DEFAULT 'Alert_01'
+            );
             """;
         cmd.ExecuteNonQuery();
     }

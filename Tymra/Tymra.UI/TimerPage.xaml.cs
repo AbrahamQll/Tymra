@@ -1,5 +1,7 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Navigation;
 using System;
@@ -28,16 +30,19 @@ namespace Tymra.UI
             set { _formattedRemainingTime = value; OnPropertyChanged(nameof(FormattedRemainingTime)); }
         }
 
+        public int Days { get; set; } = 0;
         public int Hours { get; set; } = 0;
         public int Minutes { get; set; } = 5;
         public int Seconds { get; set; } = 0;
 
+        public string DaysDisplay => $"{Days}";
         public string HoursDisplay => $"{Hours:D2}";
         public string MinutesDisplay => $"{Minutes:D2}";
         public string SecondsDisplay => $"{Seconds:D2}";
 
         public void NotifyDigitChanges()
         {
+            OnPropertyChanged(nameof(DaysDisplay));
             OnPropertyChanged(nameof(HoursDisplay));
             OnPropertyChanged(nameof(MinutesDisplay));
             OnPropertyChanged(nameof(SecondsDisplay));
@@ -72,27 +77,34 @@ namespace Tymra.UI
             {
                 _isRunning = value;
                 OnPropertyChanged(nameof(IsRunning));
-                OnPropertyChanged(nameof(StepperVisibility));
-                OnPropertyChanged(nameof(RunningDisplayVisibility));
+                UpdateVisibilities();
             }
         }
-
-        public Visibility StepperVisibility => IsRunning ? Visibility.Collapsed : Visibility.Visible;
-        public Visibility RunningDisplayVisibility => IsRunning ? Visibility.Visible : Visibility.Collapsed;
 
         private bool _isExpired;
         public bool IsExpired
         {
             get => _isExpired;
-            set { _isExpired = value; OnPropertyChanged(nameof(IsExpired)); }
+            set
+            {
+                _isExpired = value;
+                OnPropertyChanged(nameof(IsExpired));
+                UpdateVisibilities();
+            }
         }
 
-        private Visibility _dismissButtonVisibility = Visibility.Collapsed;
-        public Visibility DismissButtonVisibility
+        private void UpdateVisibilities()
         {
-            get => _dismissButtonVisibility;
-            set { _dismissButtonVisibility = value; OnPropertyChanged(nameof(DismissButtonVisibility)); }
+            OnPropertyChanged(nameof(RingingDisplayVisibility));
+            OnPropertyChanged(nameof(RunningDisplayVisibility));
+            OnPropertyChanged(nameof(StepperVisibility));
+            OnPropertyChanged(nameof(DismissButtonVisibility));
         }
+
+        public Visibility RingingDisplayVisibility => IsExpired ? Visibility.Visible : Visibility.Collapsed;
+        public Visibility RunningDisplayVisibility => (IsRunning && !IsExpired) ? Visibility.Visible : Visibility.Collapsed;
+        public Visibility StepperVisibility => (!IsRunning && !IsExpired) ? Visibility.Visible : Visibility.Collapsed;
+        public Visibility DismissButtonVisibility => IsExpired ? Visibility.Visible : Visibility.Collapsed;
 
         private SolidColorBrush _statusBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0, 120, 212));
         public SolidColorBrush StatusBrush
@@ -144,9 +156,13 @@ namespace Tymra.UI
                     {
                         if (vm.IsExpired)
                         {
-                            vm.DismissButtonVisibility = Visibility.Collapsed;
+                            var engine = MainWindow.Current?.CountdownEngine;
+                            engine?.DismissExpired(vm.Id);
+                            vm.IsExpired = false;
+                            PersistTimerToDb(vm.Id);
                         }
                     }
+                    _activeRingingTimers.Clear();
                 });
             };
         }
@@ -154,7 +170,7 @@ namespace Tymra.UI
         protected override void OnNavigatedTo(NavigationEventArgs e)
         {
             base.OnNavigatedTo(e);
-            SyncCardsFromEngine();
+            RestoreAndSyncTimersFromDb();
             _renderTimer.Start();
         }
 
@@ -162,6 +178,26 @@ namespace Tymra.UI
         {
             base.OnNavigatedFrom(e);
             _renderTimer.Stop();
+        }
+
+        private void RestoreAndSyncTimersFromDb()
+        {
+            var engine = MainWindow.Current?.CountdownEngine;
+            var repo = MainWindow.Current?.TimerRepository;
+            if (engine == null || repo == null) return;
+
+            var persisted = repo.LoadAllTimers();
+            if (persisted.Count > 0 && engine.GetAllTimers().Count == 0)
+            {
+                long nowUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+                foreach (var p in persisted)
+                {
+                    long deltaSec = p.IsRunning ? Math.Max(0, nowUnix - p.StartTimestampUnix) : 0;
+                    engine.RestoreTimer(p.Id, p.Title, p.InitialDuration, p.RemainingDuration, p.IsRunning, p.SoundName, deltaSec);
+                }
+            }
+
+            SyncCardsFromEngine();
         }
 
         private void SyncCardsFromEngine()
@@ -172,7 +208,8 @@ namespace Tymra.UI
             var timers = engine.GetAllTimers();
             if (timers.Count == 0)
             {
-                engine.CreateTimer("Timer 1", TimeSpan.FromMinutes(5));
+                Guid id = engine.CreateTimer("Timer 1", TimeSpan.FromMinutes(5));
+                PersistTimerToDb(id);
                 timers = engine.GetAllTimers();
             }
 
@@ -189,6 +226,7 @@ namespace Tymra.UI
                     IsExpired = t.IsExpired,
                     IsRunning = t.IsRunning,
                     SelectedSound = t.SoundName,
+                    Days = t.InitialDuration.Days,
                     Hours = t.InitialDuration.Hours,
                     Minutes = t.InitialDuration.Minutes,
                     Seconds = t.InitialDuration.Seconds,
@@ -199,6 +237,20 @@ namespace Tymra.UI
                 vm.NotifyDigitChanges();
                 UpdateVmTimeAndStatus(vm, t);
                 _cardViewModels.Add(vm);
+            }
+        }
+
+        private void PersistTimerToDb(Guid id)
+        {
+            var engine = MainWindow.Current?.CountdownEngine;
+            var repo = MainWindow.Current?.TimerRepository;
+            if (engine == null || repo == null) return;
+
+            var timer = engine.GetTimer(id);
+            if (timer != null)
+            {
+                long nowUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+                repo.SaveTimer(timer, nowUnix);
             }
         }
 
@@ -214,25 +266,22 @@ namespace Tymra.UI
                 {
                     vm.ProgressPercentage = item.ProgressPercentage;
                     vm.IsRunning = item.IsRunning;
+                    vm.IsExpired = item.IsExpired;
                     vm.PlayPauseGlyph = item.IsRunning ? "\uE769" : "\uE768";
                     UpdateVmTimeAndStatus(vm, item);
 
                     if (item.IsExpired)
                     {
-                        vm.IsExpired = true;
-                        vm.DismissButtonVisibility = Visibility.Visible;
-
                         if (!_activeRingingTimers.Contains(item.Id))
                         {
                             _activeRingingTimers.Add(item.Id);
                             StickyAlarmService.ShowStickyAlarmToast(item.Title, "Timer Finished!", item.SoundName);
+                            PersistTimerToDb(item.Id);
                         }
                     }
                     else
                     {
                         _activeRingingTimers.Remove(item.Id);
-                        vm.IsExpired = false;
-                        vm.DismissButtonVisibility = Visibility.Collapsed;
                     }
                 }
             }
@@ -241,7 +290,9 @@ namespace Tymra.UI
         private static void UpdateVmTimeAndStatus(TimerCardViewModel vm, CountdownTimerItem item)
         {
             TimeSpan rem = item.RemainingDuration;
-            vm.FormattedRemainingTime = $"{rem.Hours:D2}:{rem.Minutes:D2}:{rem.Seconds:D2}";
+            vm.FormattedRemainingTime = rem.Days > 0
+                ? $"{rem.Days}d {rem.Hours:D2}:{rem.Minutes:D2}:{rem.Seconds:D2}"
+                : $"{rem.Hours:D2}:{rem.Minutes:D2}:{rem.Seconds:D2}";
 
             if (item.IsExpired)
             {
@@ -265,38 +316,34 @@ namespace Tymra.UI
 
         private void CommitDuration(TimerCardViewModel vm)
         {
-            if (vm.Hours == 0 && vm.Minutes == 0 && vm.Seconds == 0)
-            {
-                vm.Seconds = 5;
-            }
-
             vm.NotifyDigitChanges();
-            TimeSpan duration = new TimeSpan(vm.Hours, vm.Minutes, vm.Seconds);
+            TimeSpan duration = TimeSpan.FromDays(vm.Days) + TimeSpan.FromHours(vm.Hours) + TimeSpan.FromMinutes(vm.Minutes) + TimeSpan.FromSeconds(vm.Seconds);
 
             var engine = MainWindow.Current?.CountdownEngine;
             engine?.SetDuration(vm.Id, duration);
 
-            vm.FormattedRemainingTime = $"{duration.Hours:D2}:{duration.Minutes:D2}:{duration.Seconds:D2}";
-            _activeRingingTimers.Remove(vm.Id);
-            StickyAlarmService.StopAudio();
+            PersistTimerToDb(vm.Id);
         }
 
-        // Stepper Up / Down Handlers
-        private void IncHours_Click(object sender, RoutedEventArgs e) => AdjustTime(sender, 1, 0, 0);
-        private void DecHours_Click(object sender, RoutedEventArgs e) => AdjustTime(sender, -1, 0, 0);
-        private void IncMinutes_Click(object sender, RoutedEventArgs e) => AdjustTime(sender, 0, 1, 0);
-        private void DecMinutes_Click(object sender, RoutedEventArgs e) => AdjustTime(sender, 0, -1, 0);
-        private void IncSeconds_Click(object sender, RoutedEventArgs e) => AdjustTime(sender, 0, 0, 5);
-        private void DecSeconds_Click(object sender, RoutedEventArgs e) => AdjustTime(sender, 0, 0, -5);
+        // Exact 1-Unit Precision Stepper Handlers with RepeatButton support
+        private void IncDays_Click(object sender, RoutedEventArgs e) => AdjustTime(sender, 1, 0, 0, 0);
+        private void DecDays_Click(object sender, RoutedEventArgs e) => AdjustTime(sender, -1, 0, 0, 0);
+        private void IncHours_Click(object sender, RoutedEventArgs e) => AdjustTime(sender, 0, 1, 0, 0);
+        private void DecHours_Click(object sender, RoutedEventArgs e) => AdjustTime(sender, 0, -1, 0, 0);
+        private void IncMinutes_Click(object sender, RoutedEventArgs e) => AdjustTime(sender, 0, 0, 1, 0);
+        private void DecMinutes_Click(object sender, RoutedEventArgs e) => AdjustTime(sender, 0, 0, -1, 0);
+        private void IncSeconds_Click(object sender, RoutedEventArgs e) => AdjustTime(sender, 0, 0, 0, 1);
+        private void DecSeconds_Click(object sender, RoutedEventArgs e) => AdjustTime(sender, 0, 0, 0, -1);
 
-        private void AdjustTime(object sender, int dH, int dM, int dS)
+        private void AdjustTime(object sender, int dD, int dH, int dM, int dS)
         {
-            if (sender is Button btn && btn.Tag is Guid id)
+            if (sender is FrameworkElement fe && fe.Tag is Guid id)
             {
                 var vm = FindVm(id);
-                if (vm == null || vm.IsRunning) return;
+                if (vm == null || vm.IsRunning || vm.IsExpired) return;
 
-                vm.Hours = Math.Clamp(vm.Hours + dH, 0, 99);
+                vm.Days = Math.Clamp(vm.Days + dD, 0, 999);
+                vm.Hours = (vm.Hours + dH + 24) % 24;
                 vm.Minutes = (vm.Minutes + dM + 60) % 60;
                 vm.Seconds = (vm.Seconds + dS + 60) % 60;
 
@@ -304,25 +351,108 @@ namespace Tymra.UI
             }
         }
 
-        // 1-Tap Quick Presets
-        private void Preset1m_Click(object sender, RoutedEventArgs e) => ApplyPreset(sender, 0, 1, 0);
-        private void Preset5m_Click(object sender, RoutedEventArgs e) => ApplyPreset(sender, 0, 5, 0);
-        private void Preset15m_Click(object sender, RoutedEventArgs e) => ApplyPreset(sender, 0, 15, 0);
-        private void Preset25m_Click(object sender, RoutedEventArgs e) => ApplyPreset(sender, 0, 25, 0);
-        private void Preset45m_Click(object sender, RoutedEventArgs e) => ApplyPreset(sender, 0, 45, 0);
-        private void Preset1h_Click(object sender, RoutedEventArgs e) => ApplyPreset(sender, 1, 0, 0);
+        // Mouse Wheel Scrolling
+        private void DaysPod_PointerWheelChanged(object sender, PointerRoutedEventArgs e) => ApplyWheelDelta(sender, e, 1, 0, 0, 0);
+        private void HoursPod_PointerWheelChanged(object sender, PointerRoutedEventArgs e) => ApplyWheelDelta(sender, e, 0, 1, 0, 0);
+        private void MinutesPod_PointerWheelChanged(object sender, PointerRoutedEventArgs e) => ApplyWheelDelta(sender, e, 0, 0, 1, 0);
+        private void SecondsPod_PointerWheelChanged(object sender, PointerRoutedEventArgs e) => ApplyWheelDelta(sender, e, 0, 0, 0, 1);
 
-        private void ApplyPreset(object sender, int h, int m, int s)
+        private void ApplyWheelDelta(object sender, PointerRoutedEventArgs e, int dD, int dH, int dM, int dS)
         {
-            if (sender is Button btn && btn.Tag is Guid id)
+            if (sender is FrameworkElement fe && fe.Tag is Guid id)
             {
                 var vm = FindVm(id);
-                if (vm == null || vm.IsRunning) return;
+                if (vm == null || vm.IsRunning || vm.IsExpired) return;
 
-                vm.Hours = h;
-                vm.Minutes = m;
-                vm.Seconds = s;
+                int delta = e.GetCurrentPoint(fe).Properties.MouseWheelDelta;
+                int step = delta > 0 ? 1 : -1;
 
+                vm.Days = Math.Clamp(vm.Days + (dD * step), 0, 999);
+                vm.Hours = (vm.Hours + (dH * step) + 24) % 24;
+                vm.Minutes = (vm.Minutes + (dM * step) + 60) % 60;
+                vm.Seconds = (vm.Seconds + (dS * step) + 60) % 60;
+
+                CommitDuration(vm);
+                e.Handled = true;
+            }
+        }
+
+        private void Pod_Tapped(object sender, TappedRoutedEventArgs e)
+        {
+            if (sender is FrameworkElement fe)
+            {
+                FlyoutBase.ShowAttachedFlyout(fe);
+            }
+        }
+
+        private void DirectSetDays_Click(object sender, RoutedEventArgs e)
+        {
+            if (sender is Button btn && btn.Tag is Guid id && FindVm(id) is TimerCardViewModel vm)
+            {
+                vm.Days = Math.Clamp(vm.Days, 0, 999);
+                CommitDuration(vm);
+            }
+        }
+
+        private void DirectSetHours_Click(object sender, RoutedEventArgs e)
+        {
+            if (sender is Button btn && btn.Tag is Guid id && FindVm(id) is TimerCardViewModel vm)
+            {
+                vm.Hours = Math.Clamp(vm.Hours, 0, 23);
+                CommitDuration(vm);
+            }
+        }
+
+        private void DirectSetMinutes_Click(object sender, RoutedEventArgs e)
+        {
+            if (sender is Button btn && btn.Tag is Guid id && FindVm(id) is TimerCardViewModel vm)
+            {
+                vm.Minutes = Math.Clamp(vm.Minutes, 0, 59);
+                CommitDuration(vm);
+            }
+        }
+
+        private void DirectSetSeconds_Click(object sender, RoutedEventArgs e)
+        {
+            if (sender is Button btn && btn.Tag is Guid id && FindVm(id) is TimerCardViewModel vm)
+            {
+                vm.Seconds = Math.Clamp(vm.Seconds, 0, 59);
+                CommitDuration(vm);
+            }
+        }
+
+        private void DirectInput_KeyDown(object sender, KeyRoutedEventArgs e)
+        {
+            if (e.Key == Windows.System.VirtualKey.Enter && sender is TextBox tb && tb.DataContext is TimerCardViewModel vm)
+            {
+                CommitDuration(vm);
+            }
+        }
+
+        // Quick Preset Add Buttons
+        private void QuickAdd1m_Click(object sender, RoutedEventArgs e) => QuickAdd(sender, 0, 0, 1, 0);
+        private void QuickAdd5m_Click(object sender, RoutedEventArgs e) => QuickAdd(sender, 0, 0, 5, 0);
+        private void QuickAdd15m_Click(object sender, RoutedEventArgs e) => QuickAdd(sender, 0, 0, 15, 0);
+        private void QuickAdd1h_Click(object sender, RoutedEventArgs e) => QuickAdd(sender, 0, 1, 0, 0);
+        private void QuickClear_Click(object sender, RoutedEventArgs e)
+        {
+            if (sender is Button btn && btn.Tag is Guid id && FindVm(id) is TimerCardViewModel vm)
+            {
+                if (vm.IsRunning || vm.IsExpired) return;
+                vm.Days = 0; vm.Hours = 0; vm.Minutes = 0; vm.Seconds = 0;
+                CommitDuration(vm);
+            }
+        }
+
+        private void QuickAdd(object sender, int d, int h, int m, int s)
+        {
+            if (sender is Button btn && btn.Tag is Guid id && FindVm(id) is TimerCardViewModel vm)
+            {
+                if (vm.IsRunning || vm.IsExpired) return;
+                vm.Days = Math.Clamp(vm.Days + d, 0, 999);
+                vm.Hours = (vm.Hours + h + 24) % 24;
+                vm.Minutes = (vm.Minutes + m + 60) % 60;
+                vm.Seconds = (vm.Seconds + s + 60) % 60;
                 CommitDuration(vm);
             }
         }
@@ -333,15 +463,34 @@ namespace Tymra.UI
             {
                 var engine = MainWindow.Current?.CountdownEngine;
                 engine?.SetTitle(id, tb.Text);
+                PersistTimerToDb(id);
             }
         }
 
+        // FAB: Add timer and auto-scroll directly to it
         private void AddTimerButton_Click(object sender, RoutedEventArgs e)
         {
             var engine = MainWindow.Current?.CountdownEngine;
             int count = (engine?.GetAllTimers().Count ?? 0) + 1;
-            engine?.CreateTimer($"Timer {count}", TimeSpan.FromMinutes(5));
-            SyncCardsFromEngine();
+            Guid id = engine?.CreateTimer($"Timer {count}", TimeSpan.FromMinutes(5)) ?? Guid.NewGuid();
+            PersistTimerToDb(id);
+
+            var availableSounds = SoundManager.GetAvailableSounds();
+            var newVm = new TimerCardViewModel
+            {
+                Id = id,
+                Title = $"Timer {count}",
+                Minutes = 5,
+                Seconds = 0,
+                AvailableSounds = availableSounds
+            };
+            newVm.NotifyDigitChanges();
+            _cardViewModels.Add(newVm);
+
+            DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+            {
+                TimersGridView.ScrollIntoView(newVm, ScrollIntoViewAlignment.Leading);
+            });
         }
 
         private void StartPauseTimer_Click(object sender, RoutedEventArgs e)
@@ -360,6 +509,8 @@ namespace Tymra.UI
                 {
                     engine.PauseTimer(id);
                 }
+
+                PersistTimerToDb(id);
             }
         }
 
@@ -370,13 +521,15 @@ namespace Tymra.UI
                 var engine = MainWindow.Current?.CountdownEngine;
                 engine?.ResetTimer(id);
                 _activeRingingTimers.Remove(id);
-                StickyAlarmService.StopAudio();
 
-                var vm = FindVm(id);
-                if (vm != null)
+                if (_activeRingingTimers.Count == 0)
                 {
-                    vm.DismissButtonVisibility = Visibility.Collapsed;
+                    StickyAlarmService.StopAudio();
                 }
+
+                PersistTimerToDb(id);
+                var vm = FindVm(id);
+                if (vm != null) vm.IsExpired = false;
             }
         }
 
@@ -387,13 +540,24 @@ namespace Tymra.UI
                 var engine = MainWindow.Current?.CountdownEngine;
                 engine?.DismissExpired(id);
                 _activeRingingTimers.Remove(id);
-                StickyAlarmService.StopAudio();
 
-                var vm = FindVm(id);
-                if (vm != null)
+                if (_activeRingingTimers.Count == 0)
                 {
-                    vm.DismissButtonVisibility = Visibility.Collapsed;
+                    StickyAlarmService.StopAudio();
                 }
+                else
+                {
+                    // If other timers are still ringing, continue audio for the next ringing timer
+                    var nextId = _activeRingingTimers.GetEnumerator();
+                    if (nextId.MoveNext() && engine?.GetTimer(nextId.Current) is CountdownTimerItem nextItem)
+                    {
+                        StickyAlarmService.PlayLoopingAudio(nextItem.SoundName);
+                    }
+                }
+
+                PersistTimerToDb(id);
+                var vm = FindVm(id);
+                if (vm != null) vm.IsExpired = false;
             }
         }
 
@@ -403,6 +567,7 @@ namespace Tymra.UI
             {
                 var engine = MainWindow.Current?.CountdownEngine;
                 engine?.SetTimerSound(id, soundName);
+                PersistTimerToDb(id);
             }
         }
 
@@ -411,10 +576,18 @@ namespace Tymra.UI
             if (sender is Button btn && btn.Tag is Guid id)
             {
                 var engine = MainWindow.Current?.CountdownEngine;
+                var repo = MainWindow.Current?.TimerRepository;
                 engine?.DeleteTimer(id);
+                repo?.DeleteTimer(id);
                 _activeRingingTimers.Remove(id);
-                StickyAlarmService.StopAudio();
-                SyncCardsFromEngine();
+
+                if (_activeRingingTimers.Count == 0)
+                {
+                    StickyAlarmService.StopAudio();
+                }
+
+                var vm = FindVm(id);
+                if (vm != null) _cardViewModels.Remove(vm);
             }
         }
 

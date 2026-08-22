@@ -23,7 +23,7 @@ public class CountdownTimerEngine
 {
     private class TimerState
     {
-        public Guid Id { get; } = Guid.NewGuid();
+        public Guid Id { get; }
         public string Title { get; set; } = "Timer";
         public TimeSpan InitialDuration { get; set; }
         public TimeSpan RemainingAtStart { get; set; }
@@ -39,8 +39,9 @@ public class CountdownTimerEngine
         public string ExecutablePath { get; set; } = "";
         public string ExecutableArgs { get; set; } = "";
 
-        public TimerState(string title, TimeSpan duration)
+        public TimerState(Guid id, string title, TimeSpan duration)
         {
+            Id = id;
             Title = string.IsNullOrWhiteSpace(title) ? "Timer" : title;
             InitialDuration = duration < TimeSpan.Zero ? TimeSpan.Zero : duration;
             RemainingAtStart = InitialDuration;
@@ -55,9 +56,44 @@ public class CountdownTimerEngine
     {
         lock (_lock)
         {
-            var state = new TimerState(title, duration) { SoundName = soundName };
+            var state = new TimerState(Guid.NewGuid(), title, duration) { SoundName = soundName };
             _timers[state.Id] = state;
             return state.Id;
+        }
+    }
+
+    public void RestoreTimer(Guid id, string title, TimeSpan initialDuration, TimeSpan remainingDuration, bool isRunning, string soundName, long backgroundDeltaSeconds = 0)
+    {
+        lock (_lock)
+        {
+            var state = new TimerState(id, title, initialDuration)
+            {
+                SoundName = string.IsNullOrWhiteSpace(soundName) ? "Alert_01" : soundName
+            };
+
+            if (isRunning)
+            {
+                TimeSpan adjustedRemaining = remainingDuration - TimeSpan.FromSeconds(backgroundDeltaSeconds);
+                if (adjustedRemaining <= TimeSpan.Zero)
+                {
+                    state.RemainingAtStart = TimeSpan.Zero;
+                    state.IsRunning = false;
+                    state.HasExpired = true;
+                }
+                else
+                {
+                    state.RemainingAtStart = adjustedRemaining;
+                    state.IsRunning = true;
+                    state.StartTicks = MonotonicClock.GetTimestampTicks();
+                }
+            }
+            else
+            {
+                state.RemainingAtStart = remainingDuration;
+                state.IsRunning = false;
+            }
+
+            _timers[id] = state;
         }
     }
 
@@ -78,32 +114,14 @@ public class CountdownTimerEngine
         {
             if (!_timers.TryGetValue(id, out var state)) return;
 
-            if (newDuration < TimeSpan.FromSeconds(1)) newDuration = TimeSpan.FromSeconds(1);
+            if (newDuration < TimeSpan.Zero) newDuration = TimeSpan.Zero;
+            if (newDuration > TimeSpan.FromDays(999)) newDuration = TimeSpan.FromDays(999);
 
             state.InitialDuration = newDuration;
             state.RemainingAtStart = newDuration;
             state.IsRunning = false;
             state.HasExpired = false;
             state.StartTicks = 0;
-        }
-    }
-
-    public void AddTime(Guid id, TimeSpan extraTime)
-    {
-        lock (_lock)
-        {
-            if (!_timers.TryGetValue(id, out var state)) return;
-
-            state.InitialDuration += extraTime;
-            if (state.IsRunning)
-            {
-                state.RemainingAtStart += extraTime;
-            }
-            else
-            {
-                state.RemainingAtStart += extraTime;
-            }
-            state.HasExpired = false;
         }
     }
 
@@ -170,7 +188,9 @@ public class CountdownTimerEngine
             if (_timers.TryGetValue(id, out var state))
             {
                 state.HasExpired = false;
+                state.IsRunning = false;
                 state.RemainingAtStart = state.InitialDuration;
+                state.StartTicks = 0;
             }
         }
     }
@@ -221,20 +241,10 @@ public class CountdownTimerEngine
             }
             else
             {
-                // Timer has finished running to zero
                 remaining = TimeSpan.Zero;
                 state.IsRunning = false;
                 state.RemainingAtStart = TimeSpan.Zero;
                 state.HasExpired = true;
-
-                if (state.NextTimerId.HasValue && state.AutoStartNext && _timers.TryGetValue(state.NextTimerId.Value, out var nextState))
-                {
-                    if (!nextState.IsRunning && nextState.RemainingAtStart > TimeSpan.Zero)
-                    {
-                        nextState.StartTicks = MonotonicClock.GetTimestampTicks();
-                        nextState.IsRunning = true;
-                    }
-                }
             }
         }
 

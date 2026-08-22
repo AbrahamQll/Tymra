@@ -9,7 +9,7 @@ namespace Tymra.UI;
 
 public static class StickyAlarmService
 {
-    private static readonly MediaPlayer Player = new();
+    private static MediaPlayer? _player;
     private static readonly object AudioLock = new();
     private static bool _isInitialized;
 
@@ -35,13 +35,11 @@ public static class StickyAlarmService
     {
         try
         {
-            // 1. Play our continuous looping audio through MediaPlayer
             PlayLoopingAudio(soundName);
 
-            // 2. Build Toast notification with .MuteAudio() to suppress the default Windows chime
             var notification = new AppNotificationBuilder()
                 .SetScenario(AppNotificationScenario.Alarm)
-                .MuteAudio() // <--- Fixes CS1061: Mutes the Windows built-in OS chime
+                .MuteAudio()
                 .AddText($"⏰ {title}")
                 .AddText(message)
                 .AddButton(new AppNotificationButton("Dismiss Alarm").AddArgument("action", "dismiss"))
@@ -62,8 +60,13 @@ public static class StickyAlarmService
         {
             try
             {
-                Player.Pause();
-                Player.Source = null;
+                if (_player != null)
+                {
+                    _player.Pause();
+                    _player.Source = null;
+                    _player.Dispose();
+                    _player = null;
+                }
             }
             catch { }
         }
@@ -76,9 +79,15 @@ public static class StickyAlarmService
         {
             try
             {
-                Player.Pause();
-                string soundsDir = Path.Combine(AppContext.BaseDirectory, "Assets", "Sounds");
+                if (_player != null)
+                {
+                    _player.Pause();
+                    _player.Source = null;
+                    _player.Dispose();
+                    _player = null;
+                }
 
+                string soundsDir = Path.Combine(AppContext.BaseDirectory, "Assets", "Sounds");
                 string targetFile = Path.Combine(soundsDir, $"{soundName}.mp3");
                 if (!File.Exists(targetFile))
                 {
@@ -88,9 +97,10 @@ public static class StickyAlarmService
 
                 if (!string.IsNullOrEmpty(targetFile) && File.Exists(targetFile))
                 {
-                    Player.Source = MediaSource.CreateFromUri(new Uri(targetFile));
-                    Player.IsLoopingEnabled = true;
-                    Player.Play();
+                    _player = new MediaPlayer();
+                    _player.Source = MediaSource.CreateFromUri(new Uri(targetFile));
+                    _player.IsLoopingEnabled = true;
+                    _player.Play();
                 }
             }
             catch (Exception ex)
