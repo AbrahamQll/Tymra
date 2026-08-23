@@ -1,32 +1,58 @@
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Media;
+using System;
 
 namespace Tymra.UI
 {
     public sealed partial class SettingsPage : Page
     {
+        private bool _isInitializing = true;
+
         public SettingsPage()
         {
             this.InitializeComponent();
-            ThemeComboBox.SelectedIndex = 0;
+            LoadSavedSettings();
+        }
+
+        private void LoadSavedSettings()
+        {
+            var repo = MainWindow.Current?.SettingsRepository;
+            if (repo != null)
+            {
+                int savedTheme = repo.GetIntSetting("SelectedThemeIndex", 0);
+                int savedColorMode = repo.GetIntSetting("SelectedColorMode", 0);
+
+                ThemeComboBox.SelectedIndex = Math.Clamp(savedTheme, 0, ThemeComboBox.Items.Count - 1);
+                ColorModeComboBox.SelectedIndex = Math.Clamp(savedColorMode, 0, ColorModeComboBox.Items.Count - 1);
+            }
+            else
+            {
+                ThemeComboBox.SelectedIndex = 0;
+                ColorModeComboBox.SelectedIndex = 0;
+            }
+
+            _isInitializing = false;
         }
 
         private void ThemeComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
-            if (MainWindow.Current == null) return;
+            if (_isInitializing || MainWindow.Current == null) return;
 
-            switch (ThemeComboBox.SelectedIndex)
-            {
-                case 0:
-                    MainWindow.Current.SetBackdropTheme(new MicaBackdrop { Kind = Microsoft.UI.Composition.SystemBackdrops.MicaKind.Base });
-                    break;
-                case 1:
-                    MainWindow.Current.SetBackdropTheme(new MicaBackdrop { Kind = Microsoft.UI.Composition.SystemBackdrops.MicaKind.BaseAlt });
-                    break;
-                case 2:
-                    MainWindow.Current.SetBackdropTheme(new DesktopAcrylicBackdrop());
-                    break;
-            }
+            int themeIndex = ThemeComboBox.SelectedIndex;
+            int colorModeIndex = ColorModeComboBox.SelectedIndex;
+
+            MainWindow.Current.SettingsRepository.SetIntSetting("SelectedThemeIndex", themeIndex);
+            MainWindow.Current.ApplyTheme(themeIndex, colorModeIndex);
+        }
+
+        private void ColorModeComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (_isInitializing || MainWindow.Current == null) return;
+
+            int themeIndex = ThemeComboBox.SelectedIndex;
+            int colorModeIndex = ColorModeComboBox.SelectedIndex;
+
+            MainWindow.Current.SettingsRepository.SetIntSetting("SelectedColorMode", colorModeIndex);
+            MainWindow.Current.ApplyTheme(themeIndex, colorModeIndex);
         }
     }
 }

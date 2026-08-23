@@ -81,10 +81,15 @@ public static class DatabaseInitializer
                 IsRunning INTEGER NOT NULL DEFAULT 0,
                 SoundName TEXT NOT NULL DEFAULT 'Alert_01'
             );
+
+            CREATE TABLE IF NOT EXISTS AppSettings (
+                Key TEXT PRIMARY KEY,
+                Value TEXT NOT NULL
+            );
             """;
         cmd.ExecuteNonQuery();
 
-        // Schema migrations for existing databases
+        // Schema migrations
         TryAddColumn(connection, "PipelineNodes", "LastUpdatedUnix", "INTEGER DEFAULT 0");
         TryAddColumn(connection, "PipelineNodes", "SoundName", "TEXT DEFAULT 'Alert_01'");
     }

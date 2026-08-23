@@ -6,24 +6,60 @@
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     mc:Ignorable="d">
 
-    <Grid Padding="16" RowSpacing="16">
-        <Grid.RowDefinitions>
-            <RowDefinition Height="Auto"/>
-            <RowDefinition Height="Auto"/>
-        </Grid.RowDefinitions>
+    <ScrollViewer Padding="20" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+        <StackPanel Spacing="20" MaxWidth="600" HorizontalAlignment="Left">
 
-        <TextBlock Grid.Row="0" Text="Settings" FontSize="28" FontWeight="Bold"/>
+            <!-- Page Title -->
+            <TextBlock Text="Settings" FontSize="28" FontWeight="Bold"/>
 
-        <StackPanel Grid.Row="1" Spacing="16" Background="{ThemeResource LayerOnMicaBaseAltFillColorDefaultBrush}" Padding="20" CornerRadius="8" MaxWidth="500" HorizontalAlignment="Left">
-            <TextBlock Text="Appearance &amp; Translucency Theme" FontSize="16" FontWeight="SemiBold"/>
+            <!-- Appearance & Theme Card -->
+            <Grid Padding="20" Background="{ThemeResource LayerOnMicaBaseAltFillColorDefaultBrush}" CornerRadius="12" BorderThickness="1" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" RowSpacing="16">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
 
-            <ComboBox x:Name="ThemeComboBox" Header="Window Backdrop Material" SelectionChanged="ThemeComboBox_SelectionChanged" HorizontalAlignment="Stretch">
-                <ComboBoxItem Content="Mica (Default Glass)"/>
-                <ComboBoxItem Content="Mica Alt (Deep Glass)"/>
-                <ComboBoxItem Content="Desktop Acrylic (See-Through)"/>
-            </ComboBox>
+                <StackPanel Grid.Row="0" Spacing="4">
+                    <TextBlock Text="Appearance &amp; Materials" FontSize="18" FontWeight="SemiBold"/>
+                    <TextBlock Text="Customize the transparency backdrop and color mode of the application." FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                </StackPanel>
 
-            <TextBlock Text="Theme mode dynamically syncs with your Windows 11 system light/dark mode preference." FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"/>
+                <!-- Backdrop Material Selector -->
+                <StackPanel Grid.Row="1" Spacing="6">
+                    <TextBlock Text="Window Backdrop Material" FontSize="13" FontWeight="Medium"/>
+                    <ComboBox x:Name="ThemeComboBox" SelectionChanged="ThemeComboBox_SelectionChanged" HorizontalAlignment="Stretch">
+                        <ComboBoxItem Content="Mica (Default Windows 11 Glass)"/>
+                        <ComboBoxItem Content="Mica Alt (Deep Tinted Tabbed Glass)"/>
+                        <ComboBoxItem Content="Desktop Acrylic (Translucent Frost)"/>
+                        <ComboBoxItem Content="Thin Acrylic (Subtle Frost)"/>
+                        <ComboBoxItem Content="OLED Stealth Black (Zero Glare / Solid)"/>
+                        <ComboBoxItem Content="Cyberpunk Obsidian (Deep Night Glow)"/>
+                        <ComboBoxItem Content="Studio Minimal Light (Clean Daylight)"/>
+                    </ComboBox>
+                </StackPanel>
+
+                <!-- Color Mode Selector (Dark / Light / System) -->
+                <StackPanel Grid.Row="2" Spacing="6">
+                    <TextBlock Text="Application Color Mode" FontSize="13" FontWeight="Medium"/>
+                    <ComboBox x:Name="ColorModeComboBox" SelectionChanged="ColorModeComboBox_SelectionChanged" HorizontalAlignment="Stretch">
+                        <ComboBoxItem Content="Sync with Windows 11 (System Default)"/>
+                        <ComboBoxItem Content="Always Dark Mode"/>
+                        <ComboBoxItem Content="Always Light Mode"/>
+                    </ComboBox>
+                </StackPanel>
+            </Grid>
+
+            <!-- Memory & Persistence Info Card -->
+            <Grid Padding="20" Background="{ThemeResource LayerOnMicaBaseAltFillColorDefaultBrush}" CornerRadius="12" BorderThickness="1" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" RowSpacing="6">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
+
+                <TextBlock Grid.Row="0" Text="Session &amp; Tab State Memory" FontSize="16" FontWeight="SemiBold"/>
+                <TextBlock Grid.Row="1" Text="Tymra automatically saves your active tab, timer states, stopwatch laps, and custom themes to your local SQLite database in real-time." FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"/>
+            </Grid>
         </StackPanel>
-    </Grid>
+    </ScrollViewer>
 </Page>

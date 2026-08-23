@@ -13,12 +13,6 @@
                     ItemInvoked="NavView_ItemInvoked"
                     Loaded="NavView_Loaded">
         <NavigationView.MenuItems>
-            <NavigationViewItem Content="Focus sessions" Tag="Focus">
-                <NavigationViewItem.Icon>
-                    <FontIcon Glyph="&#xEC25;"/>
-                </NavigationViewItem.Icon>
-            </NavigationViewItem>
-
             <NavigationViewItem Content="Timers" Tag="Timer">
                 <NavigationViewItem.Icon>
                     <FontIcon Glyph="&#xE916;"/>

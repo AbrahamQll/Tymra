@@ -1,0 +1,61 @@
+﻿using System;
+using Microsoft.Data.Sqlite;
+
+namespace Tymra.Core;
+
+public class AppSettingsRepository
+{
+    private readonly string _connectionString;
+
+    public AppSettingsRepository(string dbPath)
+    {
+        var builder = new SqliteConnectionStringBuilder
+        {
+            DataSource = dbPath,
+            Mode = SqliteOpenMode.ReadWrite
+        };
+        _connectionString = builder.ConnectionString;
+    }
+
+    public void SetSetting(string key, string value)
+    {
+        using var connection = new SqliteConnection(_connectionString);
+        connection.Open();
+
+        using var cmd = connection.CreateCommand();
+        cmd.CommandText = """
+            INSERT INTO AppSettings (Key, Value)
+            VALUES (@key, @value)
+            ON CONFLICT(Key) DO UPDATE SET Value = excluded.Value;
+            """;
+
+        cmd.Parameters.AddWithValue("@key", key);
+        cmd.Parameters.AddWithValue("@value", value ?? "");
+
+        cmd.ExecuteNonQuery();
+    }
+
+    public string GetSetting(string key, string defaultValue = "")
+    {
+        using var connection = new SqliteConnection(_connectionString);
+        connection.Open();
+
+        using var cmd = connection.CreateCommand();
+        cmd.CommandText = "SELECT Value FROM AppSettings WHERE Key = @key;";
+        cmd.Parameters.AddWithValue("@key", key);
+
+        var result = cmd.ExecuteScalar();
+        return result != null ? result.ToString() ?? defaultValue : defaultValue;
+    }
+
+    public int GetIntSetting(string key, int defaultValue = 0)
+    {
+        string val = GetSetting(key, defaultValue.ToString());
+        return int.TryParse(val, out int parsed) ? parsed : defaultValue;
+    }
+
+    public void SetIntSetting(string key, int value)
+    {
+        SetSetting(key, value.ToString());
+    }
+}
