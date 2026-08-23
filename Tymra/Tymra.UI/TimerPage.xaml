@@ -18,7 +18,7 @@
                 <!-- Header Title -->
                 <TextBlock Text="Timers" FontSize="28" FontWeight="Bold"/>
 
-                <!-- Timers GridView with Fixed Uniform Layout -->
+                <!-- Timers GridView with Balanced Item Dimensions -->
                 <GridView x:Name="TimersGridView" SelectionMode="None" HorizontalAlignment="Stretch">
                     <GridView.ItemContainerTransitions>
                         <TransitionCollection>
@@ -28,205 +28,227 @@
                     </GridView.ItemContainerTransitions>
                     <GridView.ItemsPanel>
                         <ItemsPanelTemplate>
-                            <ItemsWrapGrid Orientation="Horizontal" ItemWidth="330" ItemHeight="420"/>
+                            <ItemsWrapGrid Orientation="Horizontal" ItemWidth="340" ItemHeight="430"/>
                         </ItemsPanelTemplate>
                     </GridView.ItemsPanel>
                     <GridView.ItemTemplate>
                         <DataTemplate>
-                            <Grid Width="315" 
-                                  Height="400"
-                                  Margin="0,0,14,14" 
-                                  Padding="16" 
-                                  Background="{ThemeResource LayerOnMicaBaseAltFillColorDefaultBrush}" 
-                                  CornerRadius="12" 
-                                  BorderThickness="2" 
-                                  BorderBrush="{Binding CardBorderBrush}" 
-                                  RowSpacing="8">
+                            <!-- Layer 1: Automotive-Grade LED Neon Underglow Chassis Layer -->
+                            <Border Margin="6"
+                                    CornerRadius="16" 
+                                    BorderThickness="2" 
+                                    BorderBrush="{Binding CardBorderBrush}"
+                                    Background="{Binding NeonGlowBackgroundBrush}">
 
-                                <Grid.RowDefinitions>
-                                    <RowDefinition Height="Auto"/>
-                                    <RowDefinition Height="180"/>
-                                    <RowDefinition Height="Auto"/>
-                                    <RowDefinition Height="Auto"/>
-                                    <RowDefinition Height="Auto"/>
-                                </Grid.RowDefinitions>
+                                <!-- Layer 2: Main Elevated Card Surface -->
+                                <Grid Margin="1"
+                                      Padding="16" 
+                                      Background="{ThemeResource LayerOnMicaBaseAltFillColorDefaultBrush}" 
+                                      CornerRadius="14" 
+                                      RowSpacing="8">
 
-                                <!-- Card Header (Editable Title & Delete) -->
-                                <Grid Grid.Row="0">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*"/>
-                                        <ColumnDefinition Width="Auto"/>
-                                    </Grid.ColumnDefinitions>
-                                    <TextBox Text="{Binding Title, Mode=TwoWay}" Tag="{Binding Id}" LostFocus="TitleTextBox_LostFocus" FontWeight="Bold" FontSize="16" BorderThickness="0" Background="Transparent" VerticalAlignment="Center"/>
-                                    <Button Grid.Column="1" Tag="{Binding Id}" Click="DeleteTimer_Click" Width="30" Height="30" Padding="0" CornerRadius="15" HorizontalContentAlignment="Center" VerticalContentAlignment="Center">
-                                        <FontIcon Glyph="&#xE74D;" FontSize="11"/>
-                                    </Button>
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto"/>
+                                        <!-- 0: Header -->
+                                        <RowDefinition Height="180"/>
+                                        <!-- 1: Progress Ring & Underglow Halo -->
+                                        <RowDefinition Height="Auto"/>
+                                        <!-- 2: Quick Preset Chips -->
+                                        <RowDefinition Height="Auto"/>
+                                        <!-- 3: Toolbar (Play/Reset/Dismiss) -->
+                                        <RowDefinition Height="Auto"/>
+                                        <!-- 4: Alert Tone Selector -->
+                                    </Grid.RowDefinitions>
+
+                                    <!-- Card Header (Editable Title & Delete) -->
+                                    <Grid Grid.Row="0">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBox Text="{Binding Title, Mode=TwoWay}" Tag="{Binding Id}" LostFocus="TitleTextBox_LostFocus" FontWeight="Bold" FontSize="16" BorderThickness="0" Background="Transparent" VerticalAlignment="Center"/>
+                                        <Button Grid.Column="1" Tag="{Binding Id}" Click="DeleteTimer_Click" Width="30" Height="30" Padding="0" CornerRadius="15" HorizontalContentAlignment="Center" VerticalContentAlignment="Center">
+                                            <FontIcon Glyph="&#xE74D;" FontSize="11"/>
+                                        </Button>
+                                    </Grid>
+
+                                    <!-- Central Dial & Precision Step Pods with Underglow Halo -->
+                                    <Grid Grid.Row="1" HorizontalAlignment="Center" VerticalAlignment="Center" Width="180" Height="180">
+
+                                        <!-- Ambient Diffused Radial Glow behind Dial -->
+                                        <Ellipse Width="160" Height="160" Fill="{Binding NeonDialGlowBrush}" Opacity="0.4" IsHitTestVisible="False"/>
+
+                                        <!-- Clean Progress Ring (Only visible when active to eliminate gray cap pill glitch) -->
+                                        <ProgressRing Value="{Binding ProgressPercentage}" 
+                                                      Minimum="0" 
+                                                      Maximum="100" 
+                                                      Width="180" 
+                                                      Height="180" 
+                                                      IsIndeterminate="False" 
+                                                      Foreground="{Binding StatusBrush}"
+                                                      Visibility="{Binding ProgressRingVisibility}"/>
+
+                                        <!-- 1. Ringing Alarm Display (Shown ONLY when finished) -->
+                                        <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="4" Visibility="{Binding RingingDisplayVisibility}">
+                                            <FontIcon Glyph="&#xEA8F;" FontSize="28" Foreground="#FF334B" HorizontalAlignment="Center"/>
+                                            <TextBlock Text="TIME'S UP!" FontSize="20" FontWeight="Bold" Foreground="#FF334B" HorizontalAlignment="Center"/>
+                                            <TextBlock Text="00:00:00" FontSize="13" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorSecondaryBrush}" HorizontalAlignment="Center"/>
+                                        </StackPanel>
+
+                                        <!-- 2. Active Running View (Glowing Tabular Numerals) -->
+                                        <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="4" Visibility="{Binding RunningDisplayVisibility}">
+                                            <TextBlock Text="{Binding FormattedRemainingTime}" 
+                                                       FontSize="24" 
+                                                       FontWeight="Bold" 
+                                                       FontFamily="Segoe UI Variable Display"
+                                                       Typography.NumeralAlignment="Tabular"
+                                                       HorizontalAlignment="Center" 
+                                                       Foreground="{Binding StatusBrush}"/>
+                                            <TextBlock Text="{Binding StatusLabel}" 
+                                                       FontSize="11" 
+                                                       FontWeight="SemiBold" 
+                                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" 
+                                                       HorizontalAlignment="Center"/>
+                                        </StackPanel>
+
+                                        <!-- 3. Stepper Pods with RepeatButton (Shown ONLY when Ready/Paused) -->
+                                        <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Orientation="Horizontal" Spacing="4" Visibility="{Binding StepperVisibility}">
+
+                                            <!-- Days Pod -->
+                                            <StackPanel Width="36" Spacing="2">
+                                                <RepeatButton Tag="{Binding Id}" Click="IncDays_Click" Delay="300" Interval="50" Width="36" Height="22" Padding="0" CornerRadius="4" HorizontalContentAlignment="Center" VerticalContentAlignment="Center">
+                                                    <FontIcon Glyph="&#xE70E;" FontSize="9"/>
+                                                </RepeatButton>
+                                                <Border Tag="{Binding Id}" Background="{ThemeResource LayerOnMicaBaseAltFillColorSecondaryBrush}" CornerRadius="6" Height="42" PointerWheelChanged="DaysPod_PointerWheelChanged" Tapped="Pod_Tapped">
+                                                    <FlyoutBase.AttachedFlyout>
+                                                        <Flyout>
+                                                            <StackPanel Spacing="8">
+                                                                <TextBlock Text="Set Days (0-999):" FontWeight="SemiBold"/>
+                                                                <TextBox Text="{Binding Days, Mode=TwoWay}" KeyDown="DirectInput_KeyDown" InputScope="Number" Width="100"/>
+                                                                <Button Content="Set" Tag="{Binding Id}" Click="DirectSetDays_Click" Style="{StaticResource AccentButtonStyle}"/>
+                                                            </StackPanel>
+                                                        </Flyout>
+                                                    </FlyoutBase.AttachedFlyout>
+                                                    <StackPanel VerticalAlignment="Center">
+                                                        <TextBlock Text="{Binding DaysDisplay}" FontSize="15" FontWeight="Bold" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" HorizontalAlignment="Center" FontFamily="Segoe UI Variable Display" Typography.NumeralAlignment="Tabular"/>
+                                                        <TextBlock Text="days" FontSize="9" Foreground="{ThemeResource TextFillColorSecondaryBrush}" HorizontalAlignment="Center"/>
+                                                    </StackPanel>
+                                                </Border>
+                                                <RepeatButton Tag="{Binding Id}" Click="DecDays_Click" Delay="300" Interval="50" Width="36" Height="22" Padding="0" CornerRadius="4" HorizontalContentAlignment="Center" VerticalContentAlignment="Center">
+                                                    <FontIcon Glyph="&#xE70D;" FontSize="9"/>
+                                                </RepeatButton>
+                                            </StackPanel>
+
+                                            <!-- Hours Pod -->
+                                            <StackPanel Width="34" Spacing="2">
+                                                <RepeatButton Tag="{Binding Id}" Click="IncHours_Click" Delay="300" Interval="50" Width="34" Height="22" Padding="0" CornerRadius="4" HorizontalContentAlignment="Center" VerticalContentAlignment="Center">
+                                                    <FontIcon Glyph="&#xE70E;" FontSize="9"/>
+                                                </RepeatButton>
+                                                <Border Tag="{Binding Id}" Background="{ThemeResource LayerOnMicaBaseAltFillColorSecondaryBrush}" CornerRadius="6" Height="42" PointerWheelChanged="HoursPod_PointerWheelChanged" Tapped="Pod_Tapped">
+                                                    <FlyoutBase.AttachedFlyout>
+                                                        <Flyout>
+                                                            <StackPanel Spacing="8">
+                                                                <TextBlock Text="Set Hours (0-23):" FontWeight="SemiBold"/>
+                                                                <TextBox Text="{Binding Hours, Mode=TwoWay}" KeyDown="DirectInput_KeyDown" InputScope="Number" Width="100"/>
+                                                                <Button Content="Set" Tag="{Binding Id}" Click="DirectSetHours_Click" Style="{StaticResource AccentButtonStyle}"/>
+                                                            </StackPanel>
+                                                        </Flyout>
+                                                    </FlyoutBase.AttachedFlyout>
+                                                    <StackPanel VerticalAlignment="Center">
+                                                        <TextBlock Text="{Binding HoursDisplay}" FontSize="15" FontWeight="Bold" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" HorizontalAlignment="Center" FontFamily="Segoe UI Variable Display" Typography.NumeralAlignment="Tabular"/>
+                                                        <TextBlock Text="hrs" FontSize="9" Foreground="{ThemeResource TextFillColorSecondaryBrush}" HorizontalAlignment="Center"/>
+                                                    </StackPanel>
+                                                </Border>
+                                                <RepeatButton Tag="{Binding Id}" Click="DecHours_Click" Delay="300" Interval="50" Width="34" Height="22" Padding="0" CornerRadius="4" HorizontalContentAlignment="Center" VerticalContentAlignment="Center">
+                                                    <FontIcon Glyph="&#xE70D;" FontSize="9"/>
+                                                </RepeatButton>
+                                            </StackPanel>
+
+                                            <TextBlock Text=":" FontSize="14" FontWeight="Bold" VerticalAlignment="Center" Margin="0,-4,0,0"/>
+
+                                            <!-- Minutes Pod -->
+                                            <StackPanel Width="34" Spacing="2">
+                                                <RepeatButton Tag="{Binding Id}" Click="IncMinutes_Click" Delay="300" Interval="50" Width="34" Height="22" Padding="0" CornerRadius="4" HorizontalContentAlignment="Center" VerticalContentAlignment="Center">
+                                                    <FontIcon Glyph="&#xE70E;" FontSize="9"/>
+                                                </RepeatButton>
+                                                <Border Tag="{Binding Id}" Background="{ThemeResource LayerOnMicaBaseAltFillColorSecondaryBrush}" CornerRadius="6" Height="42" PointerWheelChanged="MinutesPod_PointerWheelChanged" Tapped="Pod_Tapped">
+                                                    <FlyoutBase.AttachedFlyout>
+                                                        <Flyout>
+                                                            <StackPanel Spacing="8">
+                                                                <TextBlock Text="Set Minutes (0-59):" FontWeight="SemiBold"/>
+                                                                <TextBox Text="{Binding Minutes, Mode=TwoWay}" KeyDown="DirectInput_KeyDown" InputScope="Number" Width="100"/>
+                                                                <Button Content="Set" Tag="{Binding Id}" Click="DirectSetMinutes_Click" Style="{StaticResource AccentButtonStyle}"/>
+                                                            </StackPanel>
+                                                        </Flyout>
+                                                    </FlyoutBase.AttachedFlyout>
+                                                    <StackPanel VerticalAlignment="Center">
+                                                        <TextBlock Text="{Binding MinutesDisplay}" FontSize="15" FontWeight="Bold" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" HorizontalAlignment="Center" FontFamily="Segoe UI Variable Display" Typography.NumeralAlignment="Tabular"/>
+                                                        <TextBlock Text="min" FontSize="9" Foreground="{ThemeResource TextFillColorSecondaryBrush}" HorizontalAlignment="Center"/>
+                                                    </StackPanel>
+                                                </Border>
+                                                <RepeatButton Tag="{Binding Id}" Click="DecMinutes_Click" Delay="300" Interval="50" Width="34" Height="22" Padding="0" CornerRadius="4" HorizontalContentAlignment="Center" VerticalContentAlignment="Center">
+                                                    <FontIcon Glyph="&#xE70D;" FontSize="9"/>
+                                                </RepeatButton>
+                                            </StackPanel>
+
+                                            <TextBlock Text=":" FontSize="14" FontWeight="Bold" VerticalAlignment="Center" Margin="0,-4,0,0"/>
+
+                                            <!-- Seconds Pod -->
+                                            <StackPanel Width="34" Spacing="2">
+                                                <RepeatButton Tag="{Binding Id}" Click="IncSeconds_Click" Delay="300" Interval="50" Width="34" Height="22" Padding="0" CornerRadius="4" HorizontalContentAlignment="Center" VerticalContentAlignment="Center">
+                                                    <FontIcon Glyph="&#xE70E;" FontSize="9"/>
+                                                </RepeatButton>
+                                                <Border Tag="{Binding Id}" Background="{ThemeResource LayerOnMicaBaseAltFillColorSecondaryBrush}" CornerRadius="6" Height="42" PointerWheelChanged="SecondsPod_PointerWheelChanged" Tapped="Pod_Tapped">
+                                                    <FlyoutBase.AttachedFlyout>
+                                                        <Flyout>
+                                                            <StackPanel Spacing="8">
+                                                                <TextBlock Text="Set Seconds (0-59):" FontWeight="SemiBold"/>
+                                                                <TextBox Text="{Binding Seconds, Mode=TwoWay}" KeyDown="DirectInput_KeyDown" InputScope="Number" Width="100"/>
+                                                                <Button Content="Set" Tag="{Binding Id}" Click="DirectSetSeconds_Click" Style="{StaticResource AccentButtonStyle}"/>
+                                                            </StackPanel>
+                                                        </Flyout>
+                                                    </FlyoutBase.AttachedFlyout>
+                                                    <StackPanel VerticalAlignment="Center">
+                                                        <TextBlock Text="{Binding SecondsDisplay}" FontSize="15" FontWeight="Bold" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" HorizontalAlignment="Center" FontFamily="Segoe UI Variable Display" Typography.NumeralAlignment="Tabular"/>
+                                                        <TextBlock Text="sec" FontSize="9" Foreground="{ThemeResource TextFillColorSecondaryBrush}" HorizontalAlignment="Center"/>
+                                                    </StackPanel>
+                                                </Border>
+                                                <RepeatButton Tag="{Binding Id}" Click="DecSeconds_Click" Delay="300" Interval="50" Width="34" Height="22" Padding="0" CornerRadius="4" HorizontalContentAlignment="Center" VerticalContentAlignment="Center">
+                                                    <FontIcon Glyph="&#xE70D;" FontSize="9"/>
+                                                </RepeatButton>
+                                            </StackPanel>
+                                        </StackPanel>
+                                    </Grid>
+
+                                    <!-- 1-Tap Quick Adjust Chips -->
+                                    <StackPanel Grid.Row="2" Orientation="Horizontal" Spacing="4" HorizontalAlignment="Center">
+                                        <Button Tag="{Binding Id}" Click="QuickAdd1m_Click" Content="+1m" FontSize="11" Padding="6,2" CornerRadius="10"/>
+                                        <Button Tag="{Binding Id}" Click="QuickAdd5m_Click" Content="+5m" FontSize="11" Padding="6,2" CornerRadius="10"/>
+                                        <Button Tag="{Binding Id}" Click="QuickAdd15m_Click" Content="+15m" FontSize="11" Padding="6,2" CornerRadius="10"/>
+                                        <Button Tag="{Binding Id}" Click="QuickAdd1h_Click" Content="+1h" FontSize="11" Padding="6,2" CornerRadius="10"/>
+                                        <Button Tag="{Binding Id}" Click="QuickClear_Click" Content="Clear" FontSize="11" Padding="6,2" CornerRadius="10"/>
+                                    </StackPanel>
+
+                                    <!-- Toolbar: Play/Pause, Reset, Dismiss Alarm -->
+                                    <StackPanel Grid.Row="3" Orientation="Horizontal" Spacing="12" HorizontalAlignment="Center">
+                                        <Button Tag="{Binding Id}" Click="StartPauseTimer_Click" Style="{StaticResource AccentButtonStyle}" Width="42" Height="42" Padding="0" CornerRadius="21" HorizontalContentAlignment="Center" VerticalContentAlignment="Center">
+                                            <FontIcon Glyph="{Binding PlayPauseGlyph}" FontSize="15"/>
+                                        </Button>
+                                        <Button Tag="{Binding Id}" Click="ResetTimer_Click" Width="42" Height="42" Padding="0" CornerRadius="21" HorizontalContentAlignment="Center" VerticalContentAlignment="Center">
+                                            <FontIcon Glyph="&#xE895;" FontSize="15"/>
+                                        </Button>
+                                        <Button Tag="{Binding Id}" Click="DismissRinging_Click" Visibility="{Binding DismissButtonVisibility}" Background="#FF334B" Foreground="White" Width="42" Height="42" Padding="0" CornerRadius="21" HorizontalContentAlignment="Center" VerticalContentAlignment="Center" ToolTipService.ToolTip="Silence Alarm">
+                                            <FontIcon Glyph="&#xEA8F;" FontSize="15"/>
+                                        </Button>
+                                    </StackPanel>
+
+                                    <!-- Alert Tone Selector -->
+                                    <StackPanel Grid.Row="4" Spacing="2">
+                                        <TextBlock Text="Alert Tone" FontSize="10" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                                        <ComboBox Tag="{Binding Id}" ItemsSource="{Binding AvailableSounds}" SelectedItem="{Binding SelectedSound, Mode=TwoWay}" SelectionChanged="SoundComboBox_SelectionChanged" HorizontalAlignment="Stretch"/>
+                                    </StackPanel>
                                 </Grid>
-
-                                <!-- Central Dial / Ring Container -->
-                                <Grid Grid.Row="1" HorizontalAlignment="Center" VerticalAlignment="Center" Width="180" Height="180">
-                                    <ProgressRing Value="{Binding ProgressPercentage}" Minimum="0" Maximum="100" Width="180" Height="180" IsIndeterminate="False" Foreground="{Binding StatusBrush}"/>
-
-                                    <!-- 1. Ringing Alarm Display (Shown ONLY when timer has finished) -->
-                                    <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="4" Visibility="{Binding RingingDisplayVisibility}">
-                                        <FontIcon Glyph="&#xEA8F;" FontSize="28" Foreground="#D13438" HorizontalAlignment="Center"/>
-                                        <TextBlock Text="TIME'S UP!" FontSize="20" FontWeight="Bold" Foreground="#D13438" HorizontalAlignment="Center"/>
-                                        <TextBlock Text="00:00:00" FontSize="14" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorSecondaryBrush}" HorizontalAlignment="Center"/>
-                                    </StackPanel>
-
-                                    <!-- 2. Active Running Display (Shown when counting down) -->
-                                    <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="4" Visibility="{Binding RunningDisplayVisibility}">
-                                        <TextBlock Text="{Binding FormattedRemainingTime}" 
-                                                   FontSize="22" 
-                                                   FontWeight="Bold" 
-                                                   FontFamily="Segoe UI Variable Display"
-                                                   Typography.NumeralAlignment="Tabular"
-                                                   HorizontalAlignment="Center" 
-                                                   Foreground="{Binding StatusBrush}"/>
-                                        <TextBlock Text="{Binding StatusLabel}" 
-                                                   FontSize="11" 
-                                                   FontWeight="SemiBold" 
-                                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" 
-                                                   HorizontalAlignment="Center"/>
-                                    </StackPanel>
-
-                                    <!-- 3. Stepper Pods with RepeatButton (Shown ONLY when Ready/Paused) -->
-                                    <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Orientation="Horizontal" Spacing="4" Visibility="{Binding StepperVisibility}">
-
-                                        <!-- Days Pod -->
-                                        <StackPanel Width="36" Spacing="2">
-                                            <RepeatButton Tag="{Binding Id}" Click="IncDays_Click" Delay="300" Interval="50" Width="36" Height="22" Padding="0" CornerRadius="4" HorizontalContentAlignment="Center" VerticalContentAlignment="Center">
-                                                <FontIcon Glyph="&#xE70E;" FontSize="9"/>
-                                            </RepeatButton>
-                                            <Border Tag="{Binding Id}" Background="{ThemeResource LayerOnMicaBaseAltFillColorSecondaryBrush}" CornerRadius="6" Height="42" PointerWheelChanged="DaysPod_PointerWheelChanged" Tapped="Pod_Tapped">
-                                                <FlyoutBase.AttachedFlyout>
-                                                    <Flyout>
-                                                        <StackPanel Spacing="8">
-                                                            <TextBlock Text="Set Days (0-999):" FontWeight="SemiBold"/>
-                                                            <TextBox Text="{Binding Days, Mode=TwoWay}" KeyDown="DirectInput_KeyDown" InputScope="Number" Width="100"/>
-                                                            <Button Content="Set" Tag="{Binding Id}" Click="DirectSetDays_Click" Style="{StaticResource AccentButtonStyle}"/>
-                                                        </StackPanel>
-                                                    </Flyout>
-                                                </FlyoutBase.AttachedFlyout>
-                                                <StackPanel VerticalAlignment="Center">
-                                                    <TextBlock Text="{Binding DaysDisplay}" FontSize="15" FontWeight="Bold" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" HorizontalAlignment="Center" FontFamily="Segoe UI Variable Display" Typography.NumeralAlignment="Tabular"/>
-                                                    <TextBlock Text="days" FontSize="9" Foreground="{ThemeResource TextFillColorSecondaryBrush}" HorizontalAlignment="Center"/>
-                                                </StackPanel>
-                                            </Border>
-                                            <RepeatButton Tag="{Binding Id}" Click="DecDays_Click" Delay="300" Interval="50" Width="36" Height="22" Padding="0" CornerRadius="4" HorizontalContentAlignment="Center" VerticalContentAlignment="Center">
-                                                <FontIcon Glyph="&#xE70D;" FontSize="9"/>
-                                            </RepeatButton>
-                                        </StackPanel>
-
-                                        <!-- Hours Pod -->
-                                        <StackPanel Width="34" Spacing="2">
-                                            <RepeatButton Tag="{Binding Id}" Click="IncHours_Click" Delay="300" Interval="50" Width="34" Height="22" Padding="0" CornerRadius="4" HorizontalContentAlignment="Center" VerticalContentAlignment="Center">
-                                                <FontIcon Glyph="&#xE70E;" FontSize="9"/>
-                                            </RepeatButton>
-                                            <Border Tag="{Binding Id}" Background="{ThemeResource LayerOnMicaBaseAltFillColorSecondaryBrush}" CornerRadius="6" Height="42" PointerWheelChanged="HoursPod_PointerWheelChanged" Tapped="Pod_Tapped">
-                                                <FlyoutBase.AttachedFlyout>
-                                                    <Flyout>
-                                                        <StackPanel Spacing="8">
-                                                            <TextBlock Text="Set Hours (0-23):" FontWeight="SemiBold"/>
-                                                            <TextBox Text="{Binding Hours, Mode=TwoWay}" KeyDown="DirectInput_KeyDown" InputScope="Number" Width="100"/>
-                                                            <Button Content="Set" Tag="{Binding Id}" Click="DirectSetHours_Click" Style="{StaticResource AccentButtonStyle}"/>
-                                                        </StackPanel>
-                                                    </Flyout>
-                                                </FlyoutBase.AttachedFlyout>
-                                                <StackPanel VerticalAlignment="Center">
-                                                    <TextBlock Text="{Binding HoursDisplay}" FontSize="15" FontWeight="Bold" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" HorizontalAlignment="Center" FontFamily="Segoe UI Variable Display" Typography.NumeralAlignment="Tabular"/>
-                                                    <TextBlock Text="hrs" FontSize="9" Foreground="{ThemeResource TextFillColorSecondaryBrush}" HorizontalAlignment="Center"/>
-                                                </StackPanel>
-                                            </Border>
-                                            <RepeatButton Tag="{Binding Id}" Click="DecHours_Click" Delay="300" Interval="50" Width="34" Height="22" Padding="0" CornerRadius="4" HorizontalContentAlignment="Center" VerticalContentAlignment="Center">
-                                                <FontIcon Glyph="&#xE70D;" FontSize="9"/>
-                                            </RepeatButton>
-                                        </StackPanel>
-
-                                        <TextBlock Text=":" FontSize="14" FontWeight="Bold" VerticalAlignment="Center" Margin="0,-4,0,0"/>
-
-                                        <!-- Minutes Pod -->
-                                        <StackPanel Width="34" Spacing="2">
-                                            <RepeatButton Tag="{Binding Id}" Click="IncMinutes_Click" Delay="300" Interval="50" Width="34" Height="22" Padding="0" CornerRadius="4" HorizontalContentAlignment="Center" VerticalContentAlignment="Center">
-                                                <FontIcon Glyph="&#xE70E;" FontSize="9"/>
-                                            </RepeatButton>
-                                            <Border Tag="{Binding Id}" Background="{ThemeResource LayerOnMicaBaseAltFillColorSecondaryBrush}" CornerRadius="6" Height="42" PointerWheelChanged="MinutesPod_PointerWheelChanged" Tapped="Pod_Tapped">
-                                                <FlyoutBase.AttachedFlyout>
-                                                    <Flyout>
-                                                        <StackPanel Spacing="8">
-                                                            <TextBlock Text="Set Minutes (0-59):" FontWeight="SemiBold"/>
-                                                            <TextBox Text="{Binding Minutes, Mode=TwoWay}" KeyDown="DirectInput_KeyDown" InputScope="Number" Width="100"/>
-                                                            <Button Content="Set" Tag="{Binding Id}" Click="DirectSetMinutes_Click" Style="{StaticResource AccentButtonStyle}"/>
-                                                        </StackPanel>
-                                                    </Flyout>
-                                                </FlyoutBase.AttachedFlyout>
-                                                <StackPanel VerticalAlignment="Center">
-                                                    <TextBlock Text="{Binding MinutesDisplay}" FontSize="15" FontWeight="Bold" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" HorizontalAlignment="Center" FontFamily="Segoe UI Variable Display" Typography.NumeralAlignment="Tabular"/>
-                                                    <TextBlock Text="min" FontSize="9" Foreground="{ThemeResource TextFillColorSecondaryBrush}" HorizontalAlignment="Center"/>
-                                                </StackPanel>
-                                            </Border>
-                                            <RepeatButton Tag="{Binding Id}" Click="DecMinutes_Click" Delay="300" Interval="50" Width="34" Height="22" Padding="0" CornerRadius="4" HorizontalContentAlignment="Center" VerticalContentAlignment="Center">
-                                                <FontIcon Glyph="&#xE70D;" FontSize="9"/>
-                                            </RepeatButton>
-                                        </StackPanel>
-
-                                        <TextBlock Text=":" FontSize="14" FontWeight="Bold" VerticalAlignment="Center" Margin="0,-4,0,0"/>
-
-                                        <!-- Seconds Pod -->
-                                        <StackPanel Width="34" Spacing="2">
-                                            <RepeatButton Tag="{Binding Id}" Click="IncSeconds_Click" Delay="300" Interval="50" Width="34" Height="22" Padding="0" CornerRadius="4" HorizontalContentAlignment="Center" VerticalContentAlignment="Center">
-                                                <FontIcon Glyph="&#xE70E;" FontSize="9"/>
-                                            </RepeatButton>
-                                            <Border Tag="{Binding Id}" Background="{ThemeResource LayerOnMicaBaseAltFillColorSecondaryBrush}" CornerRadius="6" Height="42" PointerWheelChanged="SecondsPod_PointerWheelChanged" Tapped="Pod_Tapped">
-                                                <FlyoutBase.AttachedFlyout>
-                                                    <Flyout>
-                                                        <StackPanel Spacing="8">
-                                                            <TextBlock Text="Set Seconds (0-59):" FontWeight="SemiBold"/>
-                                                            <TextBox Text="{Binding Seconds, Mode=TwoWay}" KeyDown="DirectInput_KeyDown" InputScope="Number" Width="100"/>
-                                                            <Button Content="Set" Tag="{Binding Id}" Click="DirectSetSeconds_Click" Style="{StaticResource AccentButtonStyle}"/>
-                                                        </StackPanel>
-                                                    </Flyout>
-                                                </FlyoutBase.AttachedFlyout>
-                                                <StackPanel VerticalAlignment="Center">
-                                                    <TextBlock Text="{Binding SecondsDisplay}" FontSize="15" FontWeight="Bold" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" HorizontalAlignment="Center" FontFamily="Segoe UI Variable Display" Typography.NumeralAlignment="Tabular"/>
-                                                    <TextBlock Text="sec" FontSize="9" Foreground="{ThemeResource TextFillColorSecondaryBrush}" HorizontalAlignment="Center"/>
-                                                </StackPanel>
-                                            </Border>
-                                            <RepeatButton Tag="{Binding Id}" Click="DecSeconds_Click" Delay="300" Interval="50" Width="34" Height="22" Padding="0" CornerRadius="4" HorizontalContentAlignment="Center" VerticalContentAlignment="Center">
-                                                <FontIcon Glyph="&#xE70D;" FontSize="9"/>
-                                            </RepeatButton>
-                                        </StackPanel>
-                                    </StackPanel>
-                                </Grid>
-
-                                <!-- 1-Tap Quick Adjust Chips -->
-                                <StackPanel Grid.Row="2" Orientation="Horizontal" Spacing="4" HorizontalAlignment="Center">
-                                    <Button Tag="{Binding Id}" Click="QuickAdd1m_Click" Content="+1m" FontSize="11" Padding="6,2" CornerRadius="10"/>
-                                    <Button Tag="{Binding Id}" Click="QuickAdd5m_Click" Content="+5m" FontSize="11" Padding="6,2" CornerRadius="10"/>
-                                    <Button Tag="{Binding Id}" Click="QuickAdd15m_Click" Content="+15m" FontSize="11" Padding="6,2" CornerRadius="10"/>
-                                    <Button Tag="{Binding Id}" Click="QuickAdd1h_Click" Content="+1h" FontSize="11" Padding="6,2" CornerRadius="10"/>
-                                    <Button Tag="{Binding Id}" Click="QuickClear_Click" Content="Clear" FontSize="11" Padding="6,2" CornerRadius="10"/>
-                                </StackPanel>
-
-                                <!-- Toolbar: Play/Pause, Reset, Dismiss Alarm -->
-                                <StackPanel Grid.Row="3" Orientation="Horizontal" Spacing="12" HorizontalAlignment="Center">
-                                    <Button Tag="{Binding Id}" Click="StartPauseTimer_Click" Style="{StaticResource AccentButtonStyle}" Width="42" Height="42" Padding="0" CornerRadius="21" HorizontalContentAlignment="Center" VerticalContentAlignment="Center">
-                                        <FontIcon Glyph="{Binding PlayPauseGlyph}" FontSize="15"/>
-                                    </Button>
-                                    <Button Tag="{Binding Id}" Click="ResetTimer_Click" Width="42" Height="42" Padding="0" CornerRadius="21" HorizontalContentAlignment="Center" VerticalContentAlignment="Center" ToolTipService.ToolTip="Reset Timer">
-                                        <FontIcon Glyph="&#xE895;" FontSize="15"/>
-                                    </Button>
-                                    <Button Tag="{Binding Id}" Click="DismissRinging_Click" Visibility="{Binding DismissButtonVisibility}" Background="#D13438" Foreground="White" Width="42" Height="42" Padding="0" CornerRadius="21" HorizontalContentAlignment="Center" VerticalContentAlignment="Center" ToolTipService.ToolTip="Silence Alarm">
-                                        <FontIcon Glyph="&#xEA8F;" FontSize="15"/>
-                                    </Button>
-                                </StackPanel>
-
-                                <!-- Alert Tone Selector -->
-                                <StackPanel Grid.Row="4" Spacing="2">
-                                    <TextBlock Text="Alert Tone" FontSize="10" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
-                                    <ComboBox Tag="{Binding Id}" ItemsSource="{Binding AvailableSounds}" SelectedItem="{Binding SelectedSound, Mode=TwoWay}" SelectionChanged="SoundComboBox_SelectionChanged" HorizontalAlignment="Stretch"/>
-                                </StackPanel>
-                            </Grid>
+                            </Border>
                         </DataTemplate>
                     </GridView.ItemTemplate>
                 </GridView>
@@ -235,19 +257,19 @@
 
         <!-- Floating Action Button (FAB) Pinned to Bottom-Right -->
         <Button x:Name="FabAddTimerButton"
-                Click="AddTimerButton_Click"
-                Style="{StaticResource AccentButtonStyle}"
-                Width="56" 
-                Height="56" 
-                CornerRadius="28"
-                HorizontalAlignment="Right" 
-                VerticalAlignment="Bottom" 
-                Margin="0,0,28,28" 
-                Padding="0" 
-                HorizontalContentAlignment="Center" 
-                VerticalContentAlignment="Center"
-                Shadow="{StaticResource FabShadow}"
-                Translation="0,0,16">
+            Click="AddTimerButton_Click"
+            Style="{StaticResource AccentButtonStyle}"
+            Width="56" 
+            Height="56" 
+            CornerRadius="28"
+            HorizontalAlignment="Right" 
+            VerticalAlignment="Bottom" 
+            Margin="0,0,28,28" 
+            Padding="0" 
+            HorizontalContentAlignment="Center" 
+            VerticalContentAlignment="Center"
+            Shadow="{StaticResource FabShadow}"
+            Translation="0,0,16">
             <FontIcon Glyph="&#xE710;" FontSize="20"/>
         </Button>
     </Grid>

@@ -52,8 +52,15 @@ namespace Tymra.UI
         public double ProgressPercentage
         {
             get => _progressPercentage;
-            set { _progressPercentage = value; OnPropertyChanged(nameof(ProgressPercentage)); }
+            set
+            {
+                _progressPercentage = value;
+                OnPropertyChanged(nameof(ProgressPercentage));
+                OnPropertyChanged(nameof(ProgressRingVisibility));
+            }
         }
+
+        public Visibility ProgressRingVisibility => (IsRunning || ProgressPercentage > 0.5) ? Visibility.Visible : Visibility.Collapsed;
 
         private string _playPauseGlyph = "\uE768";
         public string PlayPauseGlyph
@@ -99,6 +106,7 @@ namespace Tymra.UI
             OnPropertyChanged(nameof(RunningDisplayVisibility));
             OnPropertyChanged(nameof(StepperVisibility));
             OnPropertyChanged(nameof(DismissButtonVisibility));
+            OnPropertyChanged(nameof(ProgressRingVisibility));
         }
 
         public Visibility RingingDisplayVisibility => IsExpired ? Visibility.Visible : Visibility.Collapsed;
@@ -106,18 +114,33 @@ namespace Tymra.UI
         public Visibility StepperVisibility => (!IsRunning && !IsExpired) ? Visibility.Visible : Visibility.Collapsed;
         public Visibility DismissButtonVisibility => IsExpired ? Visibility.Visible : Visibility.Collapsed;
 
-        private SolidColorBrush _statusBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0, 120, 212));
+        // Multi-Layer Automotive LED Neon Underglow Brushes
+        private Brush _cardBorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 60, 70, 85));
+        public Brush CardBorderBrush
+        {
+            get => _cardBorderBrush;
+            set { _cardBorderBrush = value; OnPropertyChanged(nameof(CardBorderBrush)); }
+        }
+
+        private Brush _neonGlowBackgroundBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(15, 255, 255, 255));
+        public Brush NeonGlowBackgroundBrush
+        {
+            get => _neonGlowBackgroundBrush;
+            set { _neonGlowBackgroundBrush = value; OnPropertyChanged(nameof(NeonGlowBackgroundBrush)); }
+        }
+
+        private Brush _neonDialGlowBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(0, 0, 0, 0));
+        public Brush NeonDialGlowBrush
+        {
+            get => _neonDialGlowBrush;
+            set { _neonDialGlowBrush = value; OnPropertyChanged(nameof(NeonDialGlowBrush)); }
+        }
+
+        private SolidColorBrush _statusBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0, 180, 255));
         public SolidColorBrush StatusBrush
         {
             get => _statusBrush;
             set { _statusBrush = value; OnPropertyChanged(nameof(StatusBrush)); }
-        }
-
-        private SolidColorBrush _cardBorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 60, 60, 60));
-        public SolidColorBrush CardBorderBrush
-        {
-            get => _cardBorderBrush;
-            set { _cardBorderBrush = value; OnPropertyChanged(nameof(CardBorderBrush)); }
         }
 
         private string _selectedSound = "Alert_01";
@@ -296,21 +319,39 @@ namespace Tymra.UI
 
             if (item.IsExpired)
             {
+                // Pulsing Crimson Red Neon Chassis Underglow
                 vm.StatusLabel = "RINGING!";
-                vm.StatusBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 209, 52, 56));
-                vm.CardBorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 209, 52, 56));
+                vm.StatusBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 255, 51, 75));
+                vm.CardBorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 255, 51, 75));
+                vm.NeonGlowBackgroundBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(35, 255, 30, 60));
+                vm.NeonDialGlowBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(50, 255, 30, 60));
             }
             else if (item.IsRunning)
             {
+                // Electric Cyber Cyan Neon Chassis Underglow
                 vm.StatusLabel = "Running";
-                vm.StatusBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0, 120, 212));
-                vm.CardBorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0, 120, 212));
+                vm.StatusBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0, 200, 255));
+                vm.CardBorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0, 180, 255));
+                vm.NeonGlowBackgroundBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(30, 0, 180, 255));
+                vm.NeonDialGlowBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(45, 0, 180, 255));
+            }
+            else if (item.ProgressPercentage > 0)
+            {
+                // Solar Amber / Gold Suspended Neon Chassis Underglow
+                vm.StatusLabel = "Paused";
+                vm.StatusBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 255, 185, 0));
+                vm.CardBorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 255, 185, 0));
+                vm.NeonGlowBackgroundBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(25, 255, 185, 0));
+                vm.NeonDialGlowBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(35, 255, 185, 0));
             }
             else
             {
-                vm.StatusLabel = item.ProgressPercentage > 0 ? "Paused" : "Ready";
-                vm.StatusBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 128, 128, 128));
-                vm.CardBorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 60, 60, 60));
+                // Deep Stealth Graphite Metallic Underglow
+                vm.StatusLabel = "Ready";
+                vm.StatusBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 150, 160, 175));
+                vm.CardBorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 55, 65, 80));
+                vm.NeonGlowBackgroundBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(12, 255, 255, 255));
+                vm.NeonDialGlowBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(0, 0, 0, 0));
             }
         }
 
@@ -547,7 +588,6 @@ namespace Tymra.UI
                 }
                 else
                 {
-                    // If other timers are still ringing, continue audio for the next ringing timer
                     var nextId = _activeRingingTimers.GetEnumerator();
                     if (nextId.MoveNext() && engine?.GetTimer(nextId.Current) is CountdownTimerItem nextItem)
                     {
