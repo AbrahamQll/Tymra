@@ -62,7 +62,8 @@ public static class DatabaseInitializer
                 PositionY REAL NOT NULL DEFAULT 100,
                 ExecutablePath TEXT NOT NULL DEFAULT '',
                 ExecutableArgs TEXT NOT NULL DEFAULT '',
-                LastUpdatedUnix INTEGER NOT NULL DEFAULT 0
+                LastUpdatedUnix INTEGER NOT NULL DEFAULT 0,
+                SoundName TEXT NOT NULL DEFAULT 'Alert_01'
             );
 
             CREATE TABLE IF NOT EXISTS PipelineConnections (
@@ -82,5 +83,23 @@ public static class DatabaseInitializer
             );
             """;
         cmd.ExecuteNonQuery();
+
+        // Schema migrations for existing databases
+        TryAddColumn(connection, "PipelineNodes", "LastUpdatedUnix", "INTEGER DEFAULT 0");
+        TryAddColumn(connection, "PipelineNodes", "SoundName", "TEXT DEFAULT 'Alert_01'");
+    }
+
+    private static void TryAddColumn(SqliteConnection connection, string table, string column, string definition)
+    {
+        try
+        {
+            using var cmd = connection.CreateCommand();
+            cmd.CommandText = $"ALTER TABLE {table} ADD COLUMN {column} {definition};";
+            cmd.ExecuteNonQuery();
+        }
+        catch
+        {
+            // Column already exists
+        }
     }
 }

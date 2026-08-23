@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Linq;
 using Microsoft.Data.Sqlite;
 
 namespace Tymra.Core;
@@ -25,8 +26,8 @@ public class PipelinePersistenceRepository
 
         using var cmd = connection.CreateCommand();
         cmd.CommandText = """
-            INSERT INTO PipelineNodes (Id, Title, TargetDurationSeconds, RemainingDurationSeconds, Status, PositionX, PositionY, ExecutablePath, ExecutableArgs, LastUpdatedUnix)
-            VALUES (@id, @title, @targetDurationSec, @remainingDurationSec, @status, @posX, @posY, @execPath, @execArgs, @lastUpdatedUnix)
+            INSERT INTO PipelineNodes (Id, Title, TargetDurationSeconds, RemainingDurationSeconds, Status, PositionX, PositionY, ExecutablePath, ExecutableArgs, LastUpdatedUnix, SoundName)
+            VALUES (@id, @title, @targetDurationSec, @remainingDurationSec, @status, @posX, @posY, @execPath, @execArgs, @lastUpdatedUnix, @soundName)
             ON CONFLICT(Id) DO UPDATE SET
                 Title = excluded.Title,
                 TargetDurationSeconds = excluded.TargetDurationSeconds,
@@ -36,7 +37,8 @@ public class PipelinePersistenceRepository
                 PositionY = excluded.PositionY,
                 ExecutablePath = excluded.ExecutablePath,
                 ExecutableArgs = excluded.ExecutableArgs,
-                LastUpdatedUnix = excluded.LastUpdatedUnix;
+                LastUpdatedUnix = excluded.LastUpdatedUnix,
+                SoundName = excluded.SoundName;
             """;
 
         cmd.Parameters.AddWithValue("@id", node.Id.ToString());
@@ -48,6 +50,27 @@ public class PipelinePersistenceRepository
         cmd.Parameters.AddWithValue("@posY", node.PositionY);
         cmd.Parameters.AddWithValue("@execPath", node.ExecutablePath);
         cmd.Parameters.AddWithValue("@execArgs", node.ExecutableArgs);
+        cmd.Parameters.AddWithValue("@lastUpdatedUnix", lastUpdatedUnix);
+        cmd.Parameters.AddWithValue("@soundName", string.IsNullOrWhiteSpace(node.SoundName) ? "Alert_01" : node.SoundName);
+
+        cmd.ExecuteNonQuery();
+    }
+
+    public void UpdateNodePosition(Guid id, double posX, double posY, long lastUpdatedUnix)
+    {
+        using var connection = new SqliteConnection(_connectionString);
+        connection.Open();
+
+        using var cmd = connection.CreateCommand();
+        cmd.CommandText = """
+            UPDATE PipelineNodes 
+            SET PositionX = @posX, PositionY = @posY, LastUpdatedUnix = @lastUpdatedUnix 
+            WHERE Id = @id;
+            """;
+
+        cmd.Parameters.AddWithValue("@id", id.ToString());
+        cmd.Parameters.AddWithValue("@posX", posX);
+        cmd.Parameters.AddWithValue("@posY", posY);
         cmd.Parameters.AddWithValue("@lastUpdatedUnix", lastUpdatedUnix);
 
         cmd.ExecuteNonQuery();
@@ -70,32 +93,61 @@ public class PipelinePersistenceRepository
         cmd.ExecuteNonQuery();
     }
 
-    public void DeleteNode(Guid id)
+    public void DeleteConnection(Guid sourceId, Guid targetId)
     {
         using var connection = new SqliteConnection(_connectionString);
         connection.Open();
 
         using var cmd = connection.CreateCommand();
         cmd.CommandText = """
-            DELETE FROM PipelineNodes WHERE Id = @id;
-            DELETE FROM PipelineConnections WHERE SourceNodeId = @id OR TargetNodeId = @id;
+            DELETE FROM PipelineConnections 
+            WHERE SourceNodeId = @sourceId AND TargetNodeId = @targetId;
             """;
-        cmd.Parameters.AddWithValue("@id", id.ToString());
+
+        cmd.Parameters.AddWithValue("@sourceId", sourceId.ToString());
+        cmd.Parameters.AddWithValue("@targetId", targetId.ToString());
 
         cmd.ExecuteNonQuery();
     }
 
-    public (List<PipelineNodeItem> Nodes, List<(Guid Source, Guid Target)> Connections) LoadGraph()
+    public void DeleteNode(Guid id)
     {
         using var connection = new SqliteConnection(_connectionString);
         connection.Open();
 
-        var nodes = new List<PipelineNodeItem>();
+        using var transaction = connection.BeginTransaction();
+
+        using (var deleteConnsCmd = connection.CreateCommand())
+        {
+            deleteConnsCmd.Transaction = transaction;
+            deleteConnsCmd.CommandText = "DELETE FROM PipelineConnections WHERE SourceNodeId = @id OR TargetNodeId = @id;";
+            deleteConnsCmd.Parameters.AddWithValue("@id", id.ToString());
+            deleteConnsCmd.ExecuteNonQuery();
+        }
+
+        using (var deleteNodeCmd = connection.CreateCommand())
+        {
+            deleteNodeCmd.Transaction = transaction;
+            deleteNodeCmd.CommandText = "DELETE FROM PipelineNodes WHERE Id = @id;";
+            deleteNodeCmd.Parameters.AddWithValue("@id", id.ToString());
+            deleteNodeCmd.ExecuteNonQuery();
+        }
+
+        transaction.Commit();
+    }
+
+    public (List<PipelineNodeItem> Nodes, List<(Guid Source, Guid Target)> Connections, long LastUpdatedUnix) LoadGraph()
+    {
+        using var connection = new SqliteConnection(_connectionString);
+        connection.Open();
+
+        var nodesDict = new Dictionary<Guid, (string Title, double TargetSec, double RemSec, int Status, double PosX, double PosY, string ExecPath, string ExecArgs, string SoundName)>();
         var connections = new List<(Guid Source, Guid Target)>();
+        long maxLastUpdatedUnix = 0;
 
         using (var cmd = connection.CreateCommand())
         {
-            cmd.CommandText = "SELECT Id, Title, TargetDurationSeconds, RemainingDurationSeconds, Status, PositionX, PositionY, ExecutablePath, ExecutableArgs FROM PipelineNodes;";
+            cmd.CommandText = "SELECT Id, Title, TargetDurationSeconds, RemainingDurationSeconds, Status, PositionX, PositionY, ExecutablePath, ExecutableArgs, LastUpdatedUnix, SoundName FROM PipelineNodes;";
             using var reader = cmd.ExecuteReader();
 
             while (reader.Read())
@@ -109,22 +161,12 @@ public class PipelinePersistenceRepository
                 double posY = reader.GetDouble(6);
                 string execPath = reader.GetString(7);
                 string execArgs = reader.GetString(8);
+                long lastUpdated = reader.GetInt64(9);
+                string soundName = reader.IsDBNull(10) ? "Alert_01" : reader.GetString(10);
 
-                nodes.Add(new PipelineNodeItem(
-                    Id: id,
-                    Title: title,
-                    TargetDuration: TimeSpan.FromSeconds(targetSec),
-                    RemainingDuration: TimeSpan.FromSeconds(remainingSec),
-                    ProgressPercentage: targetSec > 0 ? ((targetSec - remainingSec) / targetSec) * 100.0 : 0.0,
-                    Status: (PipelineNodeStatus)statusInt,
-                    PositionX: posX,
-                    PositionY: posY,
-                    TargetNodeIds: new List<Guid>(),
-                    ParentNodeIds: new List<Guid>(),
-                    SubTimers: new List<SubTimer>(),
-                    ExecutablePath: execPath,
-                    ExecutableArgs: execArgs
-                ));
+                if (lastUpdated > maxLastUpdatedUnix) maxLastUpdatedUnix = lastUpdated;
+
+                nodesDict[id] = (title, targetSec, remainingSec, statusInt, posX, posY, execPath, execArgs, soundName);
             }
         }
 
@@ -141,6 +183,45 @@ public class PipelinePersistenceRepository
             }
         }
 
-        return (nodes, connections);
+        var targetsMap = new Dictionary<Guid, List<Guid>>();
+        var parentsMap = new Dictionary<Guid, List<Guid>>();
+
+        foreach (var id in nodesDict.Keys)
+        {
+            targetsMap[id] = new List<Guid>();
+            parentsMap[id] = new List<Guid>();
+        }
+
+        foreach (var (src, tgt) in connections)
+        {
+            if (targetsMap.ContainsKey(src)) targetsMap[src].Add(tgt);
+            if (parentsMap.ContainsKey(tgt)) parentsMap[tgt].Add(src);
+        }
+
+        var nodes = new List<PipelineNodeItem>();
+        foreach (var (id, data) in nodesDict)
+        {
+            double progress = data.TargetSec > 0
+                ? Math.Clamp(((data.TargetSec - data.RemSec) / data.TargetSec) * 100.0, 0.0, 100.0)
+                : 0.0;
+
+            nodes.Add(new PipelineNodeItem(
+                Id: id,
+                Title: data.Title,
+                TargetDuration: TimeSpan.FromSeconds(data.TargetSec),
+                RemainingDuration: TimeSpan.FromSeconds(data.RemSec),
+                ProgressPercentage: progress,
+                Status: (PipelineNodeStatus)data.Status,
+                PositionX: data.PosX,
+                PositionY: data.PosY,
+                TargetNodeIds: targetsMap[id],
+                ParentNodeIds: parentsMap[id],
+                ExecutablePath: data.ExecPath,
+                ExecutableArgs: data.ExecArgs,
+                SoundName: data.SoundName
+            ));
+        }
+
+        return (nodes, connections, maxLastUpdatedUnix);
     }
 }
