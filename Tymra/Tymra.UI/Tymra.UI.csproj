@@ -16,7 +16,11 @@
 		<AllowUnsafeBlocks>true</AllowUnsafeBlocks>
 	</PropertyGroup>
 	<ItemGroup>
+		<None Remove="ActiveTrackerBar.xaml" />
+		<None Remove="DashboardPage.xaml" />
 		<None Remove="PipelinesPage.xaml" />
+		<None Remove="ProjectsPage.xaml" />
+		<None Remove="TimesheetPage.xaml" />
 	</ItemGroup>
 
 	<ItemGroup>
@@ -97,6 +101,30 @@
 		<Content Update="Assets\Data\worldcities.csv">
 			<CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
 		</Content>
+	</ItemGroup>
+
+	<ItemGroup>
+	  <Page Update="ProjectsPage.xaml">
+	    <Generator>MSBuild:Compile</Generator>
+	  </Page>
+	</ItemGroup>
+
+	<ItemGroup>
+	  <Page Update="TimesheetPage.xaml">
+	    <Generator>MSBuild:Compile</Generator>
+	  </Page>
+	</ItemGroup>
+
+	<ItemGroup>
+	  <Page Update="DashboardPage.xaml">
+	    <Generator>MSBuild:Compile</Generator>
+	  </Page>
+	</ItemGroup>
+
+	<ItemGroup>
+	  <Page Update="ActiveTrackerBar.xaml">
+	    <Generator>MSBuild:Compile</Generator>
+	  </Page>
 	</ItemGroup>
 
 	<ItemGroup>

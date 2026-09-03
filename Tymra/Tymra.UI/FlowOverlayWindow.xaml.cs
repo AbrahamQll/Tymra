@@ -1,12 +1,15 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Media;
 using System;
+using System.IO;
+using Tymra.Core;
 
 namespace Tymra.UI
 {
     public sealed partial class FlowOverlayWindow : Window
     {
         private readonly DispatcherTimer _timer;
+        private readonly WorkTrackingRepository _repository;
 
         public FlowOverlayWindow()
         {
@@ -14,17 +17,13 @@ namespace Tymra.UI
 
             this.SystemBackdrop = new MicaBackdrop();
 
+            string dbPath = Path.Combine(AppContext.BaseDirectory, "tymra.db");
+            _repository = new WorkTrackingRepository(dbPath);
+
             IntPtr hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
             var windowId = Microsoft.UI.Win32Interop.GetWindowIdFromWindow(hwnd);
             var appWindow = Microsoft.UI.Windowing.AppWindow.GetFromWindowId(windowId);
             appWindow.Resize(new Windows.Graphics.SizeInt32(280, 140));
-
-            string iconPath = System.IO.Path.Combine(System.AppContext.BaseDirectory, "Assets", "AppIcon.ico");
-            if (System.IO.File.Exists(iconPath))
-            {
-                appWindow.SetIcon(iconPath);
-            }
-
 
             if (appWindow.Presenter is Microsoft.UI.Windowing.OverlappedPresenter presenter)
             {
@@ -39,11 +38,11 @@ namespace Tymra.UI
 
         private void Timer_Tick(object? sender, object e)
         {
-            var manager = MainWindow.Current?.TimerManager;
-            if (manager != null && manager.IsRunning)
+            var active = _repository.GetActiveEntry();
+            if (active != null)
             {
-                OverlayTimerText.Text = manager.GetElapsedDuration().ToString(@"hh\:mm\:ss");
-                OverlayTaskText.Text = $"{manager.CurrentProject} - {manager.CurrentTask}";
+                OverlayTimerText.Text = active.FormattedDuration;
+                OverlayTaskText.Text = $"{active.ProjectName} • {active.TaskDescription}";
             }
             else
             {

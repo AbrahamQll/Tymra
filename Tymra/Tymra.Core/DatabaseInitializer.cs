@@ -23,14 +23,44 @@ public static class DatabaseInitializer
 
         using var cmd = connection.CreateCommand();
         cmd.CommandText = """
+            CREATE TABLE IF NOT EXISTS Clients (
+                Id TEXT PRIMARY KEY,
+                Name TEXT NOT NULL,
+                CurrencySymbol TEXT NOT NULL DEFAULT '$',
+                DefaultHourlyRate REAL NOT NULL DEFAULT 0.0,
+                CreatedAtUnix INTEGER NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS Projects (
+                Id TEXT PRIMARY KEY,
+                Name TEXT NOT NULL,
+                ClientId TEXT NULL,
+                ClientName TEXT NOT NULL DEFAULT '',
+                ColorHex TEXT NOT NULL DEFAULT '#0078D4',
+                HourlyRate REAL NOT NULL DEFAULT 0.0,
+                IsBillable INTEGER NOT NULL DEFAULT 1,
+                CreatedAtUnix INTEGER NOT NULL,
+                FOREIGN KEY(ClientId) REFERENCES Clients(Id) ON DELETE SET NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS Tags (
+                Id TEXT PRIMARY KEY,
+                Name TEXT NOT NULL UNIQUE,
+                ColorHex TEXT NOT NULL DEFAULT '#888888'
+            );
+
             CREATE TABLE IF NOT EXISTS TimeEntries (
                 Id INTEGER PRIMARY KEY AUTOINCREMENT,
+                ProjectId TEXT NULL,
                 ProjectName TEXT NOT NULL,
                 TaskName TEXT NOT NULL,
                 StartTimestampUnix INTEGER NOT NULL,
                 EndTimestampUnix INTEGER NULL,
                 HourlyRate REAL NOT NULL DEFAULT 0.0,
-                IsBillable INTEGER NOT NULL DEFAULT 0
+                IsBillable INTEGER NOT NULL DEFAULT 0,
+                Tags TEXT NOT NULL DEFAULT '',
+                SourceApp TEXT NOT NULL DEFAULT '',
+                FOREIGN KEY(ProjectId) REFERENCES Projects(Id) ON DELETE SET NULL
             );
 
             CREATE TABLE IF NOT EXISTS StopwatchSessions (
@@ -110,7 +140,10 @@ public static class DatabaseInitializer
             """;
         cmd.ExecuteNonQuery();
 
-        // Schema migrations
+        // Schema migrations for existing databases
+        TryAddColumn(connection, "TimeEntries", "ProjectId", "TEXT NULL");
+        TryAddColumn(connection, "TimeEntries", "Tags", "TEXT NOT NULL DEFAULT ''");
+        TryAddColumn(connection, "TimeEntries", "SourceApp", "TEXT NOT NULL DEFAULT ''");
         TryAddColumn(connection, "PipelineNodes", "LastUpdatedUnix", "INTEGER DEFAULT 0");
         TryAddColumn(connection, "PipelineNodes", "SoundName", "TEXT DEFAULT 'Alert_01'");
     }

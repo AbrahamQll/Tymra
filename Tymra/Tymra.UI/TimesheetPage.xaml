@@ -1,0 +1,179 @@
+<Page
+    x:Class="Tymra.UI.TimesheetPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:Tymra.UI"
+    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    mc:Ignorable="d">
+
+    <ScrollViewer Padding="20" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto">
+        <StackPanel Spacing="16" MinWidth="1050">
+
+            <!-- 1. Universal Top Live Tracker Bar -->
+            <local:ActiveTrackerBar x:Name="TopTrackerBar" HorizontalAlignment="Stretch"/>
+
+            <!-- 2. Week Navigation Header Bar & Grand Total -->
+            <Grid Padding="16,12" Background="{ThemeResource LayerOnMicaBaseAltFillColorDefaultBrush}" CornerRadius="12" BorderThickness="1" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+
+                <!-- Week Selector Navigation -->
+                <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8">
+                    <Button Click="PrevWeek_Click" Width="32" Height="32" Padding="0" CornerRadius="16">
+                        <FontIcon Glyph="&#xE76B;" FontSize="11"/>
+                    </Button>
+                    <Border Background="{ThemeResource LayerOnMicaBaseAltFillColorSecondaryBrush}" CornerRadius="8" Padding="12,6">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <FontIcon Glyph="&#xE787;" FontSize="12" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"/>
+                            <TextBlock x:Name="WeekRangeHeader" Text="This week · W36" FontWeight="Bold" FontSize="13"/>
+                        </StackPanel>
+                    </Border>
+                    <Button Click="NextWeek_Click" Width="32" Height="32" Padding="0" CornerRadius="16">
+                        <FontIcon Glyph="&#xE76C;" FontSize="11"/>
+                    </Button>
+                </StackPanel>
+
+                <!-- Grand Weekly Total Badge -->
+                <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                    <TextBlock Text="WEEK TOTAL" FontSize="11" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center"/>
+                    <TextBlock x:Name="WeekGrandTotalText" Text="00:00:00" FontSize="18" FontWeight="Bold" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" FontFamily="Segoe UI Variable Display" Typography.NumeralAlignment="Tabular" VerticalAlignment="Center"/>
+                </StackPanel>
+            </Grid>
+
+            <!-- 3. Timesheet Matrix Grid Table -->
+            <Grid Padding="16" Background="{ThemeResource LayerOnMicaBaseAltFillColorDefaultBrush}" CornerRadius="12" BorderThickness="1" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" RowSpacing="10">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <!-- Column Headers -->
+                    <RowDefinition Height="Auto"/>
+                    <!-- Project Matrix Rows -->
+                    <RowDefinition Height="Auto"/>
+                    <!-- Table Footer (Add Row / Copy Last Week / Daily Sums) -->
+                </Grid.RowDefinitions>
+
+                <!-- Matrix Column Headers -->
+                <Grid Grid.Row="0" Padding="8,4" ColumnSpacing="8" BorderThickness="0,0,0,1" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="280"/>
+                        <!-- Project Name -->
+                        <ColumnDefinition Width="60"/>
+                        <!-- Tag & $ Icons -->
+                        <ColumnDefinition Width="*"/>
+                        <!-- Day 0 -->
+                        <ColumnDefinition Width="*"/>
+                        <!-- Day 1 -->
+                        <ColumnDefinition Width="*"/>
+                        <!-- Day 2 -->
+                        <ColumnDefinition Width="*"/>
+                        <!-- Day 3 -->
+                        <ColumnDefinition Width="*"/>
+                        <!-- Day 4 -->
+                        <ColumnDefinition Width="*"/>
+                        <!-- Day 5 -->
+                        <ColumnDefinition Width="*"/>
+                        <!-- Day 6 -->
+                        <ColumnDefinition Width="90"/>
+                        <!-- Row Total -->
+                    </Grid.ColumnDefinitions>
+
+                    <TextBlock Grid.Column="0" Text="Project" FontWeight="Bold" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                    <TextBlock Grid.Column="1" Text="" FontSize="11"/>
+                    <TextBlock x:Name="DayHeader0" Grid.Column="2" Text="Sat 29" FontWeight="SemiBold" FontSize="11" HorizontalAlignment="Center"/>
+                    <TextBlock x:Name="DayHeader1" Grid.Column="3" Text="Sun 30" FontWeight="SemiBold" FontSize="11" HorizontalAlignment="Center"/>
+                    <TextBlock x:Name="DayHeader2" Grid.Column="4" Text="Mon 31" FontWeight="SemiBold" FontSize="11" HorizontalAlignment="Center"/>
+                    <TextBlock x:Name="DayHeader3" Grid.Column="5" Text="Tue 1" FontWeight="SemiBold" FontSize="11" HorizontalAlignment="Center"/>
+                    <TextBlock x:Name="DayHeader4" Grid.Column="6" Text="Wed 2" FontWeight="SemiBold" FontSize="11" HorizontalAlignment="Center"/>
+                    <TextBlock x:Name="DayHeader5" Grid.Column="7" Text="Thu 3" FontWeight="SemiBold" FontSize="11" HorizontalAlignment="Center"/>
+                    <TextBlock x:Name="DayHeader6" Grid.Column="8" Text="Fri 4" FontWeight="SemiBold" FontSize="11" HorizontalAlignment="Center"/>
+                    <TextBlock Grid.Column="9" Text="Total" FontWeight="Bold" FontSize="12" HorizontalAlignment="Right" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                </Grid>
+
+                <!-- Dynamic Project Matrix Rows -->
+                <ItemsControl x:Name="TimesheetRowsItemsControl" Grid.Row="1">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <Grid Padding="8,8" ColumnSpacing="8" BorderThickness="0,0,0,1" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="280"/>
+                                    <ColumnDefinition Width="60"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="90"/>
+                                </Grid.ColumnDefinitions>
+
+                                <!-- Project Color Dot & Name -->
+                                <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                    <Ellipse Width="8" Height="8" Fill="{Binding ProjectColorBrush}" VerticalAlignment="Center"/>
+                                    <TextBlock Text="{Binding ProjectName}" FontWeight="SemiBold" FontSize="12" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                    <TextBlock Text="{Binding ClientNameSubtitle}" FontSize="10" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center"/>
+                                </StackPanel>
+
+                                <!-- Tag & Billable $ Icons -->
+                                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                                    <FontIcon Glyph="&#xE8EC;" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                                    <FontIcon Glyph="&#xE8C7;" FontSize="11" Foreground="#107C41" Visibility="{Binding BillableIconVisibility}"/>
+                                </StackPanel>
+
+                                <!-- 7 Daily Hour Cells -->
+                                <TextBox Grid.Column="2" Text="{Binding Day0Text, Mode=TwoWay}" Tag="0" LostFocus="Cell_LostFocus" Width="70" TextAlignment="Center" FontSize="11" FontFamily="Segoe UI Variable Display" Typography.NumeralAlignment="Tabular"/>
+                                <TextBox Grid.Column="3" Text="{Binding Day1Text, Mode=TwoWay}" Tag="1" LostFocus="Cell_LostFocus" Width="70" TextAlignment="Center" FontSize="11" FontFamily="Segoe UI Variable Display" Typography.NumeralAlignment="Tabular"/>
+                                <TextBox Grid.Column="4" Text="{Binding Day2Text, Mode=TwoWay}" Tag="2" LostFocus="Cell_LostFocus" Width="70" TextAlignment="Center" FontSize="11" FontFamily="Segoe UI Variable Display" Typography.NumeralAlignment="Tabular"/>
+                                <TextBox Grid.Column="5" Text="{Binding Day3Text, Mode=TwoWay}" Tag="3" LostFocus="Cell_LostFocus" Width="70" TextAlignment="Center" FontSize="11" FontFamily="Segoe UI Variable Display" Typography.NumeralAlignment="Tabular"/>
+                                <TextBox Grid.Column="6" Text="{Binding Day4Text, Mode=TwoWay}" Tag="4" LostFocus="Cell_LostFocus" Width="70" TextAlignment="Center" FontSize="11" FontFamily="Segoe UI Variable Display" Typography.NumeralAlignment="Tabular"/>
+                                <TextBox Grid.Column="7" Text="{Binding Day5Text, Mode=TwoWay}" Tag="5" LostFocus="Cell_LostFocus" Width="70" TextAlignment="Center" FontSize="11" FontFamily="Segoe UI Variable Display" Typography.NumeralAlignment="Tabular"/>
+                                <TextBox Grid.Column="8" Text="{Binding Day6Text, Mode=TwoWay}" Tag="6" LostFocus="Cell_LostFocus" Width="70" TextAlignment="Center" FontSize="11" FontFamily="Segoe UI Variable Display" Typography.NumeralAlignment="Tabular"/>
+
+                                <!-- Row Total -->
+                                <TextBlock Grid.Column="9" Text="{Binding FormattedRowTotal}" FontWeight="Bold" FontSize="12" HorizontalAlignment="Right" VerticalAlignment="Center" FontFamily="Segoe UI Variable Display" Typography.NumeralAlignment="Tabular"/>
+                            </Grid>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+
+                <!-- Table Footer: Add Row / Copy Last Week / Column Daily Sums -->
+                <Grid Grid.Row="2" Padding="8,10" ColumnSpacing="8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="280"/>
+                        <ColumnDefinition Width="60"/>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="90"/>
+                    </Grid.ColumnDefinitions>
+
+                    <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="10">
+                        <Button Click="AddRow_Click" Content="+ Add row" FontSize="11" Padding="8,4" CornerRadius="6" Style="{StaticResource AccentButtonStyle}"/>
+                        <Button Click="CopyLastWeek_Click" Content="Copy last week" FontSize="11" Padding="8,4" CornerRadius="6"/>
+                    </StackPanel>
+
+                    <TextBlock Grid.Column="1" Text="Total:" FontWeight="Bold" FontSize="12" VerticalAlignment="Center" HorizontalAlignment="Right"/>
+
+                    <!-- Daily Vertical Column Sums -->
+                    <TextBlock x:Name="ColTotal0" Grid.Column="2" Text="-" FontWeight="Bold" FontSize="11" HorizontalAlignment="Center" VerticalAlignment="Center" FontFamily="Segoe UI Variable Display" Typography.NumeralAlignment="Tabular"/>
+                    <TextBlock x:Name="ColTotal1" Grid.Column="3" Text="-" FontWeight="Bold" FontSize="11" HorizontalAlignment="Center" VerticalAlignment="Center" FontFamily="Segoe UI Variable Display" Typography.NumeralAlignment="Tabular"/>
+                    <TextBlock x:Name="ColTotal2" Grid.Column="4" Text="-" FontWeight="Bold" FontSize="11" HorizontalAlignment="Center" VerticalAlignment="Center" FontFamily="Segoe UI Variable Display" Typography.NumeralAlignment="Tabular"/>
+                    <TextBlock x:Name="ColTotal3" Grid.Column="5" Text="-" FontWeight="Bold" FontSize="11" HorizontalAlignment="Center" VerticalAlignment="Center" FontFamily="Segoe UI Variable Display" Typography.NumeralAlignment="Tabular"/>
+                    <TextBlock x:Name="ColTotal4" Grid.Column="6" Text="-" FontWeight="Bold" FontSize="11" HorizontalAlignment="Center" VerticalAlignment="Center" FontFamily="Segoe UI Variable Display" Typography.NumeralAlignment="Tabular"/>
+                    <TextBlock x:Name="ColTotal5" Grid.Column="7" Text="-" FontWeight="Bold" FontSize="11" HorizontalAlignment="Center" VerticalAlignment="Center" FontFamily="Segoe UI Variable Display" Typography.NumeralAlignment="Tabular"/>
+                    <TextBlock x:Name="ColTotal6" Grid.Column="8" Text="-" FontWeight="Bold" FontSize="11" HorizontalAlignment="Center" VerticalAlignment="Center" FontFamily="Segoe UI Variable Display" Typography.NumeralAlignment="Tabular"/>
+
+                    <!-- Grand Footer Total -->
+                    <TextBlock x:Name="FooterGrandTotalText" Grid.Column="9" Text="00:00:00" FontWeight="Bold" FontSize="13" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" HorizontalAlignment="Right" VerticalAlignment="Center" FontFamily="Segoe UI Variable Display" Typography.NumeralAlignment="Tabular"/>
+                </Grid>
+            </Grid>
+        </StackPanel>
+    </ScrollViewer>
+</Page>

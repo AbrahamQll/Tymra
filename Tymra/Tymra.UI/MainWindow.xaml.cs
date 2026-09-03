@@ -19,13 +19,18 @@ namespace Tymra.UI
         public PipelineEngine PipelineEngine { get; }
         public AlarmEngine AlarmEngine { get; }
         public WorldClockEngine WorldClockEngine { get; }
+
+        public WorkTrackingRepository WorkRepository { get; }
         public TimeEntryRepository Repository { get; }
+        public TaskTimerManager TaskTimerManager { get; }
+        public TaskTimerManager TimerManager => TaskTimerManager;
+
         public StopwatchPersistenceRepository StopwatchRepository { get; }
         public PipelinePersistenceRepository PipelineRepository { get; }
         public TimerPersistenceRepository TimerRepository { get; }
+        public AlarmPersistenceRepository AlarmRepository { get; }
+        public WorldCityPersistenceRepository WorldCityRepository { get; }
         public AppSettingsRepository SettingsRepository { get; }
-        public TaskTimerManager TaskTimerManager { get; }
-        public TaskTimerManager TimerManager => TaskTimerManager;
 
         public MainWindow()
         {
@@ -36,11 +41,15 @@ namespace Tymra.UI
             DatabaseInitializer.Initialize(dbPath);
 
             SettingsRepository = new AppSettingsRepository(dbPath);
+            WorkRepository = new WorkTrackingRepository(dbPath);
             Repository = new TimeEntryRepository(dbPath);
+            TaskTimerManager = new TaskTimerManager(Repository);
+
             StopwatchRepository = new StopwatchPersistenceRepository(dbPath);
             PipelineRepository = new PipelinePersistenceRepository(dbPath);
             TimerRepository = new TimerPersistenceRepository(dbPath);
-            TaskTimerManager = new TaskTimerManager(Repository);
+            AlarmRepository = new AlarmPersistenceRepository(dbPath);
+            WorldCityRepository = new WorldCityPersistenceRepository(dbPath);
 
             MultiStopwatchEngine = new MultiStopwatchEngine();
             StopwatchEngine = new StopwatchEngine();
@@ -49,7 +58,7 @@ namespace Tymra.UI
             AlarmEngine = new AlarmEngine();
             WorldClockEngine = new WorldClockEngine();
 
-            // Restore saved theme on startup
+            // Restore saved backdrop and color mode
             int savedTheme = SettingsRepository.GetIntSetting("SelectedThemeIndex", 0);
             int savedColorMode = SettingsRepository.GetIntSetting("SelectedColorMode", 0);
             ApplyTheme(savedTheme, savedColorMode);
@@ -58,7 +67,7 @@ namespace Tymra.UI
         private void NavView_Loaded(object sender, RoutedEventArgs e)
         {
             // Restore last active tab from SQLite
-            string savedTab = SettingsRepository.GetSetting("LastActiveTab", "Timer");
+            string savedTab = SettingsRepository.GetSetting("LastActiveTab", "Dashboard");
 
             if (savedTab == "Settings")
             {
@@ -81,7 +90,7 @@ namespace Tymra.UI
             if (targetItem != null)
             {
                 NavView.SelectedItem = targetItem;
-                NavigateToTag(targetItem.Tag?.ToString() ?? "Timer");
+                NavigateToTag(targetItem.Tag?.ToString() ?? "Dashboard");
             }
         }
 
@@ -96,16 +105,17 @@ namespace Tymra.UI
 
             if (args.InvokedItemContainer is NavigationViewItem item && item.Tag != null)
             {
-                string tag = item.Tag.ToString() ?? "Timer";
+                string tag = item.Tag.ToString() ?? "Dashboard";
                 SettingsRepository.SetSetting("LastActiveTab", tag);
                 NavigateToTag(tag);
             }
         }
 
-        private void NavigateToTag(string tag)
+        public void NavigateToTag(string tag)
         {
             switch (tag)
             {
+                // Core Precision Clocks
                 case "Timer":
                     ContentFrame.Navigate(typeof(TimerPage));
                     break;
@@ -121,18 +131,33 @@ namespace Tymra.UI
                 case "WorldClock":
                     ContentFrame.Navigate(typeof(WorldClockPage));
                     break;
-                case "WorkLogs":
-                    ContentFrame.Navigate(typeof(WorkLogsPage));
+
+                // Work & Project Tracking Suite
+                case "Dashboard":
+                    ContentFrame.Navigate(typeof(DashboardPage));
                     break;
+                case "Tracker":
+                    ContentFrame.Navigate(typeof(TrackerPage));
+                    break;
+                case "Timesheet":
+                    ContentFrame.Navigate(typeof(TimesheetPage));
+                    break;
+                case "Reports":
+                    ContentFrame.Navigate(typeof(ReportsPage));
+                    break;
+                case "Projects":
+                    ContentFrame.Navigate(typeof(ProjectsPage));
+                    break;
+
                 default:
-                    ContentFrame.Navigate(typeof(TimerPage));
+                    ContentFrame.Navigate(typeof(DashboardPage));
                     break;
             }
         }
 
         public void ApplyTheme(int themeIndex, int colorModeIndex)
         {
-            // 1. Apply Color Mode (System Default, Dark, Light)
+            // 1. Color Mode (System Default, Dark, Light)
             var elementTheme = colorModeIndex switch
             {
                 1 => ElementTheme.Dark,
@@ -145,29 +170,21 @@ namespace Tymra.UI
                 rootElement.RequestedTheme = elementTheme;
             }
 
-            // 2. Apply Window Backdrop Material
+            // 2. Backdrop Materials
             switch (themeIndex)
             {
-                case 0: // Mica (Default Windows 11 Glass)
+                case 0: // Mica Base
                     this.SystemBackdrop = new MicaBackdrop { Kind = MicaKind.Base };
                     break;
-                case 1: // Mica Alt (Deep Tinted Tabbed Glass)
+                case 1: // Mica Alt
                     this.SystemBackdrop = new MicaBackdrop { Kind = MicaKind.BaseAlt };
                     break;
-                case 2: // Desktop Acrylic (Translucent Frost)
+                case 2: // Desktop Acrylic
+                case 3: // Thin Acrylic
                     this.SystemBackdrop = new DesktopAcrylicBackdrop();
                     break;
-                case 3: // Thin Acrylic Frost
-                    this.SystemBackdrop = new DesktopAcrylicBackdrop();
-                    break;
-                case 4: // OLED Pitch Black (Zero Glare)
+                case 4: // OLED Pitch Black
                     this.SystemBackdrop = null;
-                    break;
-                case 5: // Cyberpunk Obsidian (Deep Night Tone)
-                    this.SystemBackdrop = new MicaBackdrop { Kind = MicaKind.BaseAlt };
-                    break;
-                case 6: // Studio Minimal Light
-                    this.SystemBackdrop = new MicaBackdrop { Kind = MicaKind.Base };
                     break;
                 default:
                     this.SystemBackdrop = new MicaBackdrop { Kind = MicaKind.Base };

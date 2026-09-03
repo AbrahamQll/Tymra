@@ -13,6 +13,7 @@
                     ItemInvoked="NavView_ItemInvoked"
                     Loaded="NavView_Loaded">
         <NavigationView.MenuItems>
+            <!-- Core Precision Clock Modules -->
             <NavigationViewItem Content="Timers" Tag="Timer">
                 <NavigationViewItem.Icon>
                     <FontIcon Glyph="&#xE916;"/>
@@ -43,11 +44,36 @@
                 </NavigationViewItem.Icon>
             </NavigationViewItem>
 
+            <!-- Time & Project Work Tracking Suite (Solidtime / Clockify Style) -->
             <NavigationViewItemSeparator />
 
-            <NavigationViewItem Content="Work Logs &amp; Invoices" Tag="WorkLogs">
+            <NavigationViewItem Content="Dashboard" Tag="Dashboard">
+                <NavigationViewItem.Icon>
+                    <FontIcon Glyph="&#xEA42;"/>
+                </NavigationViewItem.Icon>
+            </NavigationViewItem>
+
+            <NavigationViewItem Content="Time Tracker" Tag="Tracker">
+                <NavigationViewItem.Icon>
+                    <FontIcon Glyph="&#xE823;"/>
+                </NavigationViewItem.Icon>
+            </NavigationViewItem>
+
+            <NavigationViewItem Content="Timesheet" Tag="Timesheet">
+                <NavigationViewItem.Icon>
+                    <FontIcon Glyph="&#xF5ED;"/>
+                </NavigationViewItem.Icon>
+            </NavigationViewItem>
+
+            <NavigationViewItem Content="Reports &amp; Invoices" Tag="Reports">
                 <NavigationViewItem.Icon>
                     <FontIcon Glyph="&#xE9F9;"/>
+                </NavigationViewItem.Icon>
+            </NavigationViewItem>
+
+            <NavigationViewItem Content="Projects &amp; Clients" Tag="Projects">
+                <NavigationViewItem.Icon>
+                    <FontIcon Glyph="&#xE8B7;"/>
                 </NavigationViewItem.Icon>
             </NavigationViewItem>
         </NavigationView.MenuItems>
