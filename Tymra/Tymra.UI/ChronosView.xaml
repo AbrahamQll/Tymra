@@ -6,36 +6,156 @@
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     mc:Ignorable="d">
 
-    <Grid Padding="16" RowSpacing="12" Background="{ThemeResource LayerOnMicaBaseAltFillColorDefaultBrush}" CornerRadius="8">
+    <Grid Padding="18" RowSpacing="14" Background="{ThemeResource LayerOnMicaBaseAltFillColorDefaultBrush}" CornerRadius="12" BorderThickness="1" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
+            <!-- 0: Header & Clocks -->
             <RowDefinition Height="Auto"/>
+            <!-- 1: Overlap Matrix Legend & Status -->
             <RowDefinition Height="Auto"/>
+            <!-- 2: 24h Overlap Heatmap Bar -->
             <RowDefinition Height="Auto"/>
+            <!-- 3: Timeline Scrubber Slider -->
+            <RowDefinition Height="Auto"/>
+            <!-- 4: Instant Alarm Export Banner -->
+            <RowDefinition Height="Auto"/>
+            <!-- 5: Precision Developer Clipboard Bar -->
         </Grid.RowDefinitions>
 
-        <TextBlock Grid.Row="0" Text="Chronos Timezone &amp; Timestamp Engine" FontSize="18" FontWeight="SemiBold"/>
+        <!-- 0: Header, Clock Metrics & Sync to Now -->
+        <Grid Grid.Row="0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
 
-        <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="24" Margin="0,8,0,8">
-            <StackPanel>
-                <TextBlock Text="Local Time" Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="12"/>
-                <TextBlock x:Name="LocalTimeText" Text="00:00:00" FontSize="20" FontWeight="Bold"/>
+            <StackPanel Grid.Column="0" Spacing="4">
+                <TextBlock Text="Chronos Time Intelligence &amp; Meeting Matrix" FontSize="18" FontWeight="Bold"/>
+                <StackPanel Orientation="Horizontal" Spacing="16" Margin="0,2,0,0">
+                    <StackPanel>
+                        <TextBlock Text="Scrubbed Local Time" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                        <TextBlock x:Name="LocalTimeText" Text="--:--:--" FontSize="18" FontWeight="Bold" FontFamily="Segoe UI Variable Display" Typography.NumeralAlignment="Tabular"/>
+                    </StackPanel>
+                    <StackPanel>
+                        <TextBlock Text="Scrubbed UTC" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                        <TextBlock x:Name="UtcTimeText" Text="--:--:-- UTC" FontSize="18" FontWeight="Bold" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" FontFamily="Segoe UI Variable Display" Typography.NumeralAlignment="Tabular"/>
+                    </StackPanel>
+                    <StackPanel>
+                        <TextBlock Text="Offset from Live" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                        <TextBlock x:Name="ScrubOffsetLabel" Text="LIVE (0h)" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,2,0,0" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                    </StackPanel>
+                </StackPanel>
             </StackPanel>
-            <StackPanel>
-                <TextBlock Text="UTC Time" Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="12"/>
-                <TextBlock x:Name="UtcTimeText" Text="00:00:00 UTC" FontSize="20" FontWeight="Bold" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"/>
+
+            <Button x:Name="SyncNowButton" Grid.Column="1" Click="SyncNowButton_Click" VerticalAlignment="Center" Style="{StaticResource AccentButtonStyle}" Padding="10,6" CornerRadius="14">
+                <StackPanel Orientation="Horizontal" Spacing="6">
+                    <FontIcon Glyph="&#xE895;" FontSize="12"/>
+                    <TextBlock Text="Sync to Live (Now)" FontSize="12"/>
+                </StackPanel>
+            </Button>
+        </Grid>
+
+        <!-- 1: Overlap Matrix Status & Visual Legend -->
+        <Grid Grid.Row="1">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+
+            <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                <Border x:Name="MatrixStatusPill" Background="#107C41" CornerRadius="6" Padding="8,3">
+                    <TextBlock x:Name="MatrixStatusText" Text="Golden Window Available" FontSize="11" FontWeight="Bold" Foreground="White"/>
+                </Border>
+                <TextBlock x:Name="MatrixDescriptionText" Text="Scrub the timeline to find mutual working hours across pinned cities." FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center"/>
             </StackPanel>
+
+            <!-- Color Legend -->
+            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                <StackPanel Orientation="Horizontal" Spacing="4">
+                    <Border Width="8" Height="8" CornerRadius="4" Background="#107C41"/>
+                    <TextBlock Text="Core Work (9-5)" FontSize="10" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                </StackPanel>
+                <StackPanel Orientation="Horizontal" Spacing="4">
+                    <Border Width="8" Height="8" CornerRadius="4" Background="#FFB900"/>
+                    <TextBlock Text="Flexible / Awake" FontSize="10" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                </StackPanel>
+                <StackPanel Orientation="Horizontal" Spacing="4">
+                    <Border Width="8" Height="8" CornerRadius="4" Background="#FF334B"/>
+                    <TextBlock Text="Sleep Conflict" FontSize="10" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                </StackPanel>
+            </StackPanel>
+        </Grid>
+
+        <!-- 2: 24-Hour Overlap Heatmap Bar (Clickable Matrix Segments) -->
+        <ItemsControl x:Name="MatrixHeatmapControl" Grid.Row="2">
+            <ItemsControl.ItemsPanel>
+                <ItemsPanelTemplate>
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Stretch"/>
+                </ItemsPanelTemplate>
+            </ItemsControl.ItemsPanel>
+            <ItemsControl.ItemTemplate>
+                <DataTemplate>
+                    <Button Tag="{Binding HourOffset}" 
+                            Click="MatrixSlot_Click" 
+                            Background="{Binding StatusBrush}" 
+                            Height="24" 
+                            Width="32" 
+                            Margin="1,0" 
+                            Padding="0" 
+                            CornerRadius="4" 
+                            BorderThickness="0"
+                            ToolTipService.ToolTip="{Binding TooltipText}">
+                        <TextBlock Text="{Binding HourLabel}" FontSize="9" FontWeight="Bold" Foreground="White" HorizontalAlignment="Center"/>
+                    </Button>
+                </DataTemplate>
+            </ItemsControl.ItemTemplate>
+        </ItemsControl>
+
+        <!-- 3: Bidirectional Timeline Scrubber Slider (-24h to +24h) -->
+        <StackPanel Grid.Row="3" Spacing="2">
+            <Grid>
+                <TextBlock Text="-24 Hours" FontSize="10" Foreground="{ThemeResource TextFillColorSecondaryBrush}" HorizontalAlignment="Left"/>
+                <TextBlock Text="Live (Now)" FontSize="10" FontWeight="Bold" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" HorizontalAlignment="Center"/>
+                <TextBlock Text="+24 Hours" FontSize="10" Foreground="{ThemeResource TextFillColorSecondaryBrush}" HorizontalAlignment="Right"/>
+            </Grid>
+            <Slider x:Name="TimeScrubberSlider" 
+                    Minimum="-1440" 
+                    Maximum="1440" 
+                    Value="0" 
+                    StepFrequency="15" 
+                    ValueChanged="TimeScrubberSlider_ValueChanged"
+                    HorizontalAlignment="Stretch"/>
         </StackPanel>
 
-        <StackPanel Grid.Row="2" Spacing="4">
-            <TextBlock Text="24-Hour Timeline Scrubber" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
-            <Slider x:Name="TimeScrubber" Minimum="0" Maximum="1440" ValueChanged="TimeScrubber_ValueChanged" />
-        </StackPanel>
+        <!-- 4: Instant Alarm Export & Meeting Invitation Banner -->
+        <Border Grid.Row="4" Background="{ThemeResource LayerOnMicaBaseAltFillColorSecondaryBrush}" CornerRadius="8" Padding="12,8">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
 
-        <StackPanel Grid.Row="3" Orientation="Horizontal" Spacing="8" Margin="0,8,0,0">
-            <Button x:Name="CopyEpochButton" Content="Copy Unix Epoch" Click="CopyEpochButton_Click" />
-            <Button x:Name="CopyIsoButton" Content="Copy ISO-8601" Click="CopyIsoButton_Click" />
-            <Button x:Name="CopyDiscordButton" Content="Copy Discord Tag" Click="CopyDiscordButton_Click" />
+                <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
+                    <TextBlock x:Name="SelectedSlotSummaryText" Text="Selected Alignment: Thursday 3:00 PM (Mutual Awake Window)" FontSize="12" FontWeight="SemiBold"/>
+                    <TextBlock x:Name="ExportCountdownPreviewText" Text="Export this target slot directly into your alarms with automated local countdown." FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                </StackPanel>
+
+                <Button x:Name="ExportAlarmButton" Grid.Column="1" Click="ExportAlarmButton_Click" Style="{StaticResource AccentButtonStyle}" Padding="12,6" CornerRadius="14">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <FontIcon Glyph="&#xEA8F;" FontSize="12"/>
+                        <TextBlock Text="Export Alarm for this Time" FontSize="12" FontWeight="SemiBold"/>
+                    </StackPanel>
+                </Button>
+            </Grid>
+        </Border>
+
+        <!-- 5: Precision Developer Clipboard Bar -->
+        <StackPanel Grid.Row="5" Orientation="Horizontal" Spacing="8">
+            <Button x:Name="CopyEpochButton" Content="Copy Unix Epoch" Click="CopyEpochButton_Click" FontSize="11" Padding="8,4" CornerRadius="6"/>
+            <Button x:Name="CopyEpochMsButton" Content="Copy Epoch (ms)" Click="CopyEpochMsButton_Click" FontSize="11" Padding="8,4" CornerRadius="6"/>
+            <Button x:Name="CopyIsoButton" Content="Copy ISO-8601" Click="CopyIsoButton_Click" FontSize="11" Padding="8,4" CornerRadius="6"/>
+            <Button x:Name="CopyDiscordButton" Content="Copy Discord Tag" Click="CopyDiscordButton_Click" FontSize="11" Padding="8,4" CornerRadius="6"/>
+            <Button x:Name="CopyMeetingSummaryButton" Content="📋 Copy Meeting Text" Click="CopyMeetingSummaryButton_Click" FontSize="11" Padding="8,4" CornerRadius="6"/>
         </StackPanel>
     </Grid>
 </UserControl>

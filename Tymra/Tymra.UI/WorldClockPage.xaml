@@ -7,43 +7,227 @@
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     mc:Ignorable="d">
 
-    <ScrollViewer Padding="16">
-        <StackPanel Spacing="20">
-            <TextBlock Text="World Clock" FontSize="28" FontWeight="Bold"/>
+    <Page.Resources>
+        <ThemeShadow x:Key="FabShadow"/>
+    </Page.Resources>
 
-            <Grid ColumnSpacing="12">
+    <ScrollViewer Padding="20" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+        <StackPanel Spacing="18">
+
+            <!-- Header & Fast Global City Search -->
+            <Grid ColumnSpacing="16">
                 <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*"/>
                     <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
                 </Grid.ColumnDefinitions>
-                <AutoSuggestBox x:Name="CitySearchBox" PlaceholderText="Search city or timezone (e.g. London, Tokyo, New York)..." TextChanged="CitySearchBox_TextChanged" SuggestionChosen="CitySearchBox_SuggestionChosen"/>
-            </Grid>
 
-            <GridView x:Name="CityCardsGridView" SelectionMode="None">
-                <GridView.ItemTemplate>
-                    <DataTemplate>
-                        <Grid Width="220" Padding="16" RowSpacing="8" Background="{ThemeResource LayerOnMicaBaseAltFillColorDefaultBrush}" CornerRadius="8" Margin="0,0,12,12">
-                            <Grid.RowDefinitions>
-                                <RowDefinition Height="Auto"/>
-                                <RowDefinition Height="Auto"/>
-                                <RowDefinition Height="Auto"/>
-                            </Grid.RowDefinitions>
-                            <Grid Grid.Row="0">
+                <TextBlock Text="World Clock" FontSize="28" FontWeight="Bold" VerticalAlignment="Center"/>
+
+                <AutoSuggestBox x:Name="CitySearchBox" 
+                                Grid.Column="1" 
+                                PlaceholderText="Search over 150,000 global cities by name or country (e.g., Tokyo, London, Dubai, Reykjavik)..." 
+                                TextChanged="CitySearchBox_TextChanged" 
+                                SuggestionChosen="CitySearchBox_SuggestionChosen"
+                                VerticalAlignment="Center"
+                                QueryIcon="Find">
+                    <AutoSuggestBox.ItemTemplate>
+                        <DataTemplate>
+                            <Grid Padding="4,2" ColumnSpacing="12">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*"/>
                                     <ColumnDefinition Width="Auto"/>
                                 </Grid.ColumnDefinitions>
-                                <TextBlock Grid.Column="0" Text="{Binding CityName}" FontWeight="Bold" FontSize="16"/>
-                                <TextBlock Grid.Column="1" Text="{Binding DayNightSymbol}" FontSize="16"/>
+                                <StackPanel Grid.Column="0">
+                                    <TextBlock Text="{Binding CityName}" FontWeight="Bold" FontSize="13"/>
+                                    <TextBlock Text="{Binding CountryName}" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                                </StackPanel>
+                                <Border Grid.Column="1" Background="{ThemeResource LayerOnMicaBaseAltFillColorSecondaryBrush}" CornerRadius="4" Padding="6,2" VerticalAlignment="Center">
+                                    <TextBlock Text="{Binding TimeZoneId}" FontSize="10" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"/>
+                                </Border>
                             </Grid>
-                            <TextBlock Grid.Row="1" Text="{Binding FormattedTime}" FontSize="24" FontWeight="Bold" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"/>
-                            <TextBlock Grid.Row="2" Text="{Binding OffsetLabel}" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
-                        </Grid>
+                        </DataTemplate>
+                    </AutoSuggestBox.ItemTemplate>
+                </AutoSuggestBox>
+            </Grid>
+
+            <!-- Atomic NTP Precision & Clock Drift Diagnostics Dashboard -->
+            <Expander Header="Atomic Time Synchronization &amp; System Clock Drift (time.is Standard)" ExpandDirection="Down" HorizontalAlignment="Stretch" CornerRadius="10" IsExpanded="False">
+                <StackPanel Spacing="12" Padding="12">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+
+                        <StackPanel Grid.Column="0" Spacing="4">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <Border x:Name="NtpStatusPill" Background="#107C41" CornerRadius="6" Padding="8,3">
+                                    <TextBlock x:Name="NtpStatusText" Text="Atomic Consensus Synchronized" FontSize="11" FontWeight="Bold" Foreground="White"/>
+                                </Border>
+                                <TextBlock x:Name="NtpAccuracyRatingText" Text="Exact Standard (&lt;10ms offset)" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                            </StackPanel>
+                            <TextBlock x:Name="NtpDescriptionText" Text="Your PC clock is synchronized with global atomic time reference clusters." FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                        </StackPanel>
+
+                        <Button x:Name="CheckNtpButton" Grid.Column="1" Click="CheckNtpButton_Click" Style="{StaticResource AccentButtonStyle}" Padding="12,6" CornerRadius="14">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <ProgressRing x:Name="NtpProgressRing" Width="14" Height="14" IsActive="False" Visibility="Collapsed" Foreground="White"/>
+                                <FontIcon x:Name="NtpRefreshIcon" Glyph="&#xE895;" FontSize="12"/>
+                                <TextBlock Text="Verify Atomic Sync" FontSize="12"/>
+                            </StackPanel>
+                        </Button>
+                    </Grid>
+
+                    <!-- Live Multi-Server Peer Latency Table -->
+                    <ListView x:Name="NtpPeersListView" SelectionMode="None" MaxHeight="180">
+                        <ListView.ItemTemplate>
+                            <DataTemplate>
+                                <Grid Padding="6,4" ColumnSpacing="12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="180"/>
+                                        <ColumnDefinition Width="130"/>
+                                        <ColumnDefinition Width="100"/>
+                                        <ColumnDefinition Width="100"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="{Binding ServerName}" FontWeight="SemiBold" FontSize="12" VerticalAlignment="Center"/>
+                                    <TextBlock Grid.Column="1" Text="{Binding ResolvedIp}" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center"/>
+                                    <TextBlock Grid.Column="2" Text="{Binding PingText}" FontSize="11" VerticalAlignment="Center"/>
+                                    <TextBlock Grid.Column="3" Text="{Binding DriftText}" FontWeight="Bold" FontSize="11" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" VerticalAlignment="Center"/>
+                                    <Border Grid.Column="4" Background="{Binding StatusBackgroundBrush}" CornerRadius="4" Padding="6,2" HorizontalAlignment="Right" VerticalAlignment="Center">
+                                        <TextBlock Text="{Binding StatusText}" FontSize="10" FontWeight="Bold" Foreground="White"/>
+                                    </Border>
+                                </Grid>
+                            </DataTemplate>
+                        </ListView.ItemTemplate>
+                    </ListView>
+                </StackPanel>
+            </Expander>
+
+            <!-- Pinned World Cities GridView with LED Neon Underglow -->
+            <GridView x:Name="CityCardsGridView" SelectionMode="None" HorizontalAlignment="Stretch">
+                <GridView.ItemContainerTransitions>
+                    <TransitionCollection>
+                        <AddDeleteThemeTransition />
+                        <RepositionThemeTransition />
+                    </TransitionCollection>
+                </GridView.ItemContainerTransitions>
+                <GridView.ItemsPanel>
+                    <ItemsPanelTemplate>
+                        <ItemsWrapGrid Orientation="Horizontal" ItemWidth="350" ItemHeight="360"/>
+                    </ItemsPanelTemplate>
+                </GridView.ItemsPanel>
+                <GridView.ItemTemplate>
+                    <DataTemplate>
+                        <!-- Layer 1: LED Neon Solar & Workweek Underglow Chassis -->
+                        <Border Margin="6"
+                                CornerRadius="16" 
+                                BorderThickness="2" 
+                                BorderBrush="{Binding CardBorderBrush}"
+                                Background="{Binding NeonGlowBackgroundBrush}">
+
+                            <!-- Layer 2: Elevated Card Surface -->
+                            <Grid Margin="1" 
+                                  Padding="16" 
+                                  Background="{ThemeResource LayerOnMicaBaseAltFillColorDefaultBrush}" 
+                                  CornerRadius="14" 
+                                  RowSpacing="8">
+
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto"/>
+                                    <!-- 0: City Name & Delete -->
+                                    <RowDefinition Height="Auto"/>
+                                    <!-- 1: Scrubbed Time & Day Offset -->
+                                    <RowDefinition Height="Auto"/>
+                                    <!-- 2: Solar Altitude & Twilight Status -->
+                                    <RowDefinition Height="Auto"/>
+                                    <!-- 3: Workweek & Meeting Zone Status -->
+                                    <RowDefinition Height="Auto"/>
+                                    <!-- 4: Circadian Rhythm / Jet Lag -->
+                                </Grid.RowDefinitions>
+
+                                <!-- Header: City, Country, and Delete -->
+                                <Grid Grid.Row="0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+
+                                    <StackPanel Grid.Column="0">
+                                        <TextBlock Text="{Binding CityName}" FontWeight="Bold" FontSize="18"/>
+                                        <TextBlock Text="{Binding CountryAndOffset}" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                                    </StackPanel>
+
+                                    <Button Grid.Column="2" Tag="{Binding Id}" Click="DeleteCity_Click" Width="28" Height="28" Padding="0" CornerRadius="14" HorizontalContentAlignment="Center" VerticalContentAlignment="Center" ToolTipService.ToolTip="Remove City">
+                                        <FontIcon Glyph="&#xE74D;" FontSize="11"/>
+                                    </Button>
+                                </Grid>
+
+                                <!-- Live Scrubbed Wall-Clock Time & Day Offset Pill -->
+                                <Grid Grid.Row="1" Margin="0,4">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+
+                                    <StackPanel Grid.Column="0">
+                                        <TextBlock Text="{Binding FormattedLocalTime}" FontSize="32" FontWeight="Bold" Foreground="{Binding AccentTextBrush}" FontFamily="Segoe UI Variable Display" Typography.NumeralAlignment="Tabular"/>
+                                        <TextBlock Text="{Binding FormattedLocalDate}" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                                    </StackPanel>
+
+                                    <Border Grid.Column="1" Background="{Binding DayDiffBackground}" CornerRadius="8" Padding="8,4" VerticalAlignment="Center">
+                                        <TextBlock Text="{Binding DayDiffLabel}" FontSize="11" FontWeight="Bold" Foreground="{Binding DayDiffTextBrush}"/>
+                                    </Border>
+                                </Grid>
+
+                                <!-- NOAA Solar Altitude & Twilight State Badge -->
+                                <Border Grid.Row="2" Background="{ThemeResource LayerOnMicaBaseAltFillColorSecondaryBrush}" CornerRadius="8" Padding="10,6">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto"/>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+
+                                        <TextBlock Grid.Column="0" Text="{Binding SolarSymbol}" FontSize="18" VerticalAlignment="Center" Margin="0,0,8,0"/>
+
+                                        <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                            <TextBlock Text="{Binding SolarStateDescription}" FontSize="11" FontWeight="SemiBold"/>
+                                            <TextBlock Text="{Binding SolarTimesText}" FontSize="10" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                                        </StackPanel>
+
+                                        <TextBlock Grid.Column="2" Text="{Binding SolarElevationText}" FontSize="11" FontWeight="Bold" Foreground="{Binding AccentTextBrush}" VerticalAlignment="Center"/>
+                                    </Grid>
+                                </Border>
+
+                                <!-- Workweek Intelligence & Meeting Zone Badge -->
+                                <Border Grid.Row="3" Background="{Binding ZoneBackgroundBrush}" CornerRadius="6" Padding="8,4">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Grid.Column="0" Text="{Binding WorkdayStatusLabel}" FontSize="11" FontWeight="Bold" Foreground="White" VerticalAlignment="Center"/>
+                                        <TextBlock Grid.Column="1" Text="{Binding DstWarningText}" FontSize="10" FontWeight="Bold" Foreground="White" VerticalAlignment="Center"/>
+                                    </Grid>
+                                </Border>
+
+                                <!-- Circadian Phase Shift & Jet Lag Metrics -->
+                                <StackPanel Grid.Row="4" Spacing="2">
+                                    <TextBlock Text="{Binding CircadianSummaryText}" FontSize="10" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                                    <ProgressBar Value="{Binding CircadianAlertnessPercent}" Minimum="0" Maximum="100" Height="4" CornerRadius="2" Foreground="{Binding StatusBrush}"/>
+                                </StackPanel>
+
+                            </Grid>
+                        </Border>
                     </DataTemplate>
                 </GridView.ItemTemplate>
             </GridView>
 
-            <local:ChronosView HorizontalAlignment="Stretch"/>
+            <!-- Integrated Chronos Meeting Scrubber & Instant Alarm Export Engine -->
+            <local:ChronosView x:Name="ChronosControl" Margin="0,8,0,0"/>
+
         </StackPanel>
     </ScrollViewer>
 </Page>

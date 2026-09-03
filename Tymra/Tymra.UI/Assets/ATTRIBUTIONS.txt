@@ -1,0 +1,18 @@
+Open Source & Data Attributions
+Tymra utilizes data, audio, and open-source materials under the following licenses:
+
+1. World Cities Geographic & Timezone Data
+GeoNames
+Source: GeoNames.org
+License: Creative Commons Attribution 4.0 International (CC BY 4.0)
+Usage: City geolocation, coordinates, population statistics, and IANA timezone mappings.
+SimpleMaps Basic World Cities
+Source: Simplemaps.com World Cities Database
+Provider: Pareto Software, LLC
+License: Creative Commons Attribution 4.0 International (CC BY 4.0)
+2. Audio & Alert Soundtracks
+Universfield
+Artist: Universfield (Profile & Portfolio)
+Source: Pixabay
+License: Pixabay Content License / Royalty-Free
+Description: Alert tones, alarm chimes, and ambient timer notifications.

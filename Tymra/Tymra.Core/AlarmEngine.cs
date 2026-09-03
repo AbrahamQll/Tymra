@@ -27,7 +27,7 @@ public record AlarmItem(
     string SoundName,
     bool IsEnabled,
     int SnoozeMinutes,
-    DateTime? NextOccurrenceUtc,
+    DateTime? NextOccurrence,
     bool IsRinging
 );
 
@@ -35,22 +35,23 @@ public class AlarmEngine
 {
     private class InternalAlarm
     {
-        public Guid Id { get; } = Guid.NewGuid();
+        public Guid Id { get; }
         public string Title { get; set; }
         public TimeOnly TimeOfDay { get; set; }
         public AlarmDays Days { get; set; }
         public string SoundName { get; set; }
         public bool IsEnabled { get; set; } = true;
         public int SnoozeMinutes { get; set; } = 10;
-        public DateTime? NextOccurrenceUtc { get; set; }
+        public DateTime? NextOccurrence { get; set; }
         public bool IsRinging { get; set; }
 
-        public InternalAlarm(string title, TimeOnly timeOfDay, AlarmDays days, string soundName, int snoozeMinutes)
+        public InternalAlarm(Guid id, string title, TimeOnly timeOfDay, AlarmDays days, string soundName, int snoozeMinutes)
         {
+            Id = id;
             Title = string.IsNullOrWhiteSpace(title) ? "Alarm" : title;
             TimeOfDay = timeOfDay;
             Days = days;
-            SoundName = string.IsNullOrWhiteSpace(soundName) ? "Chimes" : soundName;
+            SoundName = string.IsNullOrWhiteSpace(soundName) ? "Alert_01" : soundName;
             SnoozeMinutes = snoozeMinutes <= 0 ? 10 : snoozeMinutes;
         }
     }
@@ -58,20 +59,55 @@ public class AlarmEngine
     private readonly Dictionary<Guid, InternalAlarm> _alarms = new();
     private readonly object _lock = new();
 
-    public Guid CreateAlarm(string title, TimeOnly timeOfDay, AlarmDays days, string soundName = "Chimes", int snoozeMinutes = 10, DateTime? referenceUtc = null)
+    public Guid CreateAlarm(string title, TimeOnly timeOfDay, AlarmDays days, string soundName = "Alert_01", int snoozeMinutes = 10, DateTime? referenceTime = null, Guid? customId = null)
     {
         lock (_lock)
         {
-            var alarm = new InternalAlarm(title, timeOfDay, days, soundName, snoozeMinutes);
-            DateTime refTime = referenceUtc ?? DateTime.UtcNow;
-            alarm.NextOccurrenceUtc = CalculateNextOccurrence(timeOfDay, days, refTime);
+            var id = customId ?? Guid.NewGuid();
+            var alarm = new InternalAlarm(id, title, timeOfDay, days, soundName, snoozeMinutes);
+            DateTime refTime = referenceTime ?? DateTime.Now;
+            alarm.NextOccurrence = CalculateNextOccurrence(timeOfDay, days, refTime);
 
             _alarms[alarm.Id] = alarm;
             return alarm.Id;
         }
     }
 
-    public void ToggleAlarm(Guid id, bool isEnabled, DateTime? referenceUtc = null)
+    public void RestoreAlarm(AlarmItem item)
+    {
+        lock (_lock)
+        {
+            var alarm = new InternalAlarm(item.Id, item.Title, item.TimeOfDay, item.Days, item.SoundName, item.SnoozeMinutes)
+            {
+                IsEnabled = item.IsEnabled,
+                IsRinging = false,
+                NextOccurrence = item.IsEnabled ? CalculateNextOccurrence(item.TimeOfDay, item.Days, DateTime.Now) : null
+            };
+
+            _alarms[alarm.Id] = alarm;
+        }
+    }
+
+    public void UpdateAlarmDetails(Guid id, string title, TimeOnly timeOfDay, AlarmDays days, string soundName, int snoozeMinutes)
+    {
+        lock (_lock)
+        {
+            if (!_alarms.TryGetValue(id, out var alarm)) return;
+
+            alarm.Title = string.IsNullOrWhiteSpace(title) ? "Alarm" : title.Trim();
+            alarm.TimeOfDay = timeOfDay;
+            alarm.Days = days;
+            alarm.SoundName = string.IsNullOrWhiteSpace(soundName) ? "Alert_01" : soundName;
+            alarm.SnoozeMinutes = snoozeMinutes <= 0 ? 10 : snoozeMinutes;
+
+            if (alarm.IsEnabled)
+            {
+                alarm.NextOccurrence = CalculateNextOccurrence(alarm.TimeOfDay, alarm.Days, DateTime.Now);
+            }
+        }
+    }
+
+    public void ToggleAlarm(Guid id, bool isEnabled, DateTime? referenceTime = null)
     {
         lock (_lock)
         {
@@ -82,12 +118,12 @@ public class AlarmEngine
 
             if (isEnabled)
             {
-                DateTime refTime = referenceUtc ?? DateTime.UtcNow;
-                alarm.NextOccurrenceUtc = CalculateNextOccurrence(alarm.TimeOfDay, alarm.Days, refTime);
+                DateTime refTime = referenceTime ?? DateTime.Now;
+                alarm.NextOccurrence = CalculateNextOccurrence(alarm.TimeOfDay, alarm.Days, refTime);
             }
             else
             {
-                alarm.NextOccurrenceUtc = null;
+                alarm.NextOccurrence = null;
             }
         }
     }
@@ -100,39 +136,41 @@ public class AlarmEngine
         }
     }
 
-    public void SnoozeAlarm(Guid id, DateTime? referenceUtc = null)
+    public void SnoozeAlarm(Guid id, int? overrideSnoozeMinutes = null, DateTime? referenceTime = null)
     {
         lock (_lock)
         {
             if (!_alarms.TryGetValue(id, out var alarm)) return;
 
             alarm.IsRinging = false;
-            DateTime refTime = referenceUtc ?? DateTime.UtcNow;
-            alarm.NextOccurrenceUtc = refTime.AddMinutes(alarm.SnoozeMinutes);
+            int minutes = overrideSnoozeMinutes ?? alarm.SnoozeMinutes;
+            DateTime refTime = referenceTime ?? DateTime.Now;
+            alarm.NextOccurrence = refTime.AddMinutes(minutes);
         }
     }
 
-    public void DismissAlarm(Guid id, DateTime? referenceUtc = null)
+    public void DismissAlarm(Guid id, DateTime? referenceTime = null)
     {
         lock (_lock)
         {
             if (!_alarms.TryGetValue(id, out var alarm)) return;
 
             alarm.IsRinging = false;
+            DateTime refTime = referenceTime ?? DateTime.Now;
+
             if (alarm.Days == AlarmDays.None)
             {
                 alarm.IsEnabled = false;
-                alarm.NextOccurrenceUtc = null;
+                alarm.NextOccurrence = null;
             }
             else
             {
-                DateTime refTime = referenceUtc ?? DateTime.UtcNow;
-                alarm.NextOccurrenceUtc = CalculateNextOccurrence(alarm.TimeOfDay, alarm.Days, refTime.AddSeconds(1));
+                alarm.NextOccurrence = CalculateNextOccurrence(alarm.TimeOfDay, alarm.Days, refTime.AddSeconds(1));
             }
         }
     }
 
-    public IReadOnlyList<AlarmItem> CheckAndTriggerAlarms(DateTime currentUtc)
+    public IReadOnlyList<AlarmItem> CheckAndTriggerAlarms(DateTime currentLocalTime)
     {
         lock (_lock)
         {
@@ -140,9 +178,9 @@ public class AlarmEngine
 
             foreach (var alarm in _alarms.Values)
             {
-                if (!alarm.IsEnabled || alarm.NextOccurrenceUtc == null) continue;
+                if (!alarm.IsEnabled || alarm.NextOccurrence == null) continue;
 
-                if (currentUtc >= alarm.NextOccurrenceUtc.Value)
+                if (currentLocalTime >= alarm.NextOccurrence.Value)
                 {
                     alarm.IsRinging = true;
                     triggered.Add(ToItem(alarm));
@@ -175,20 +213,20 @@ public class AlarmEngine
         }
     }
 
-    public static DateTime CalculateNextOccurrence(TimeOnly alarmTime, AlarmDays days, DateTime referenceUtc)
+    public static DateTime CalculateNextOccurrence(TimeOnly alarmTime, AlarmDays days, DateTime referenceTime)
     {
-        DateTime candidateDate = referenceUtc.Date;
+        DateTime candidateDate = referenceTime.Date;
         DateTime candidateTime = candidateDate.Add(alarmTime.ToTimeSpan());
 
         if (days == AlarmDays.None)
         {
-            return candidateTime > referenceUtc ? candidateTime : candidateTime.AddDays(1);
+            return candidateTime > referenceTime ? candidateTime : candidateTime.AddDays(1);
         }
 
         for (int dayOffset = 0; dayOffset < 8; dayOffset++)
         {
             DateTime checkTime = candidateTime.AddDays(dayOffset);
-            if (checkTime <= referenceUtc) continue;
+            if (checkTime <= referenceTime) continue;
 
             AlarmDays dayFlag = GetFlagForDayOfWeek(checkTime.DayOfWeek);
             if ((days & dayFlag) != AlarmDays.None)
@@ -198,6 +236,31 @@ public class AlarmEngine
         }
 
         return candidateTime.AddDays(1);
+    }
+
+    public static string FormatTimeUntil(DateTime? nextOccurrence, DateTime referenceTime)
+    {
+        if (nextOccurrence == null) return "Alarm is off";
+
+        TimeSpan delta = nextOccurrence.Value - referenceTime;
+        if (delta <= TimeSpan.Zero) return "Ringing now";
+
+        if (delta.TotalDays >= 1)
+        {
+            int days = (int)delta.TotalDays;
+            int hours = delta.Hours;
+            return $"Rings in {days} day{(days > 1 ? "s" : "")} {hours} hr{(hours > 1 ? "s" : "")}";
+        }
+
+        if (delta.TotalHours >= 1)
+        {
+            int hours = (int)delta.TotalHours;
+            int mins = delta.Minutes;
+            return $"Rings in {hours} hr{(hours > 1 ? "s" : "")} {mins} min{(mins > 1 ? "s" : "")}";
+        }
+
+        int totalMins = Math.Max(1, (int)delta.TotalMinutes);
+        return $"Rings in {totalMins} minute{(totalMins > 1 ? "s" : "")}";
     }
 
     private static AlarmDays GetFlagForDayOfWeek(DayOfWeek day)
@@ -225,7 +288,7 @@ public class AlarmEngine
             SoundName: alarm.SoundName,
             IsEnabled: alarm.IsEnabled,
             SnoozeMinutes: alarm.SnoozeMinutes,
-            NextOccurrenceUtc: alarm.NextOccurrenceUtc,
+            NextOccurrence: alarm.NextOccurrence,
             IsRinging: alarm.IsRinging
         );
     }

@@ -6,7 +6,231 @@
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     mc:Ignorable="d">
 
-    <Grid Padding="16">
-        <TextBlock Text="Alarm" FontSize="28" FontWeight="Bold"/>
+    <Page.Resources>
+        <ThemeShadow x:Key="FabShadow"/>
+    </Page.Resources>
+
+    <Grid>
+        <!-- Scrollable Main Canvas -->
+        <ScrollViewer x:Name="MainScrollViewer" Padding="20,16,20,90" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+            <StackPanel Spacing="16">
+
+                <!-- Header Title & Quick Smart Sleep Presets -->
+                <Grid ColumnSpacing="12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+
+                    <TextBlock Text="Alarms" FontSize="28" FontWeight="Bold" VerticalAlignment="Center"/>
+
+                    <!-- 1-Tap Quick Sleep & Nap Preset Pills -->
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" HorizontalAlignment="Right" VerticalAlignment="Center">
+                        <Button Click="Nap20m_Click" Content="⚡ 20m Nap" FontSize="11" Padding="8,4" CornerRadius="12"/>
+                        <Button Click="Nap45m_Click" Content="🔋 45m Nap" FontSize="11" Padding="8,4" CornerRadius="12"/>
+                        <Button Click="Sleep8h_Click" Content="🌙 8h Sleep" FontSize="11" Padding="8,4" CornerRadius="12" Style="{StaticResource AccentButtonStyle}"/>
+                        <Button Click="Wake7am_Click" Content="☀️ 7:00 AM" FontSize="11" Padding="8,4" CornerRadius="12"/>
+                    </StackPanel>
+                </Grid>
+
+                <!-- Alarms GridView with Fixed Uniform Layout -->
+                <GridView x:Name="AlarmsGridView" SelectionMode="None" HorizontalAlignment="Stretch">
+                    <GridView.ItemContainerTransitions>
+                        <TransitionCollection>
+                            <AddDeleteThemeTransition />
+                            <RepositionThemeTransition />
+                        </TransitionCollection>
+                    </GridView.ItemContainerTransitions>
+                    <GridView.ItemsPanel>
+                        <ItemsPanelTemplate>
+                            <ItemsWrapGrid Orientation="Horizontal" ItemWidth="350" ItemHeight="470"/>
+                        </ItemsPanelTemplate>
+                    </GridView.ItemsPanel>
+                    <GridView.ItemTemplate>
+                        <DataTemplate>
+                            <!-- Layer 1: LED Neon Underglow Chassis -->
+                            <Border Margin="6"
+                                    CornerRadius="16" 
+                                    BorderThickness="2" 
+                                    BorderBrush="{Binding CardBorderBrush}"
+                                    Background="{Binding NeonGlowBackgroundBrush}">
+
+                                <!-- Layer 2: Main Elevated Card Surface -->
+                                <Grid Margin="1"
+                                      Padding="16" 
+                                      Background="{ThemeResource LayerOnMicaBaseAltFillColorDefaultBrush}" 
+                                      CornerRadius="14" 
+                                      RowSpacing="10">
+
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto"/>
+                                        <!-- 0: Header & Toggle -->
+                                        <RowDefinition Height="Auto"/>
+                                        <!-- 1: Time Stepper & Rings-In Badge -->
+                                        <RowDefinition Height="Auto"/>
+                                        <!-- 2: Day Selector Pills -->
+                                        <RowDefinition Height="Auto"/>
+                                        <!-- 3: Day Macro Chips -->
+                                        <RowDefinition Height="Auto"/>
+                                        <!-- 4: Ringing Actions / Snooze -->
+                                        <RowDefinition Height="Auto"/>
+                                        <!-- 5: Sound & Snooze Interval -->
+                                    </Grid.RowDefinitions>
+
+                                    <!-- Card Header (Editable Title, Delete, and Enable Toggle) -->
+                                    <Grid Grid.Row="0">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+
+                                        <TextBox Text="{Binding Title, Mode=TwoWay}" Tag="{Binding Id}" LostFocus="TitleTextBox_LostFocus" FontWeight="Bold" FontSize="16" BorderThickness="0" Background="Transparent" VerticalAlignment="Center"/>
+
+                                        <Button Grid.Column="1" Tag="{Binding Id}" Click="DeleteAlarm_Click" Width="28" Height="28" Padding="0" CornerRadius="14" HorizontalContentAlignment="Center" VerticalContentAlignment="Center" Margin="0,0,8,0">
+                                            <FontIcon Glyph="&#xE74D;" FontSize="11"/>
+                                        </Button>
+
+                                        <ToggleSwitch Grid.Column="2" IsOn="{Binding IsEnabled, Mode=TwoWay}" Tag="{Binding Id}" Toggled="AlarmToggle_Toggled" OnContent="" OffContent="" MinWidth="0" Margin="0,-4,0,-4"/>
+                                    </Grid>
+
+                                    <!-- Time Stepper Pods & Live "Rings In..." Badge -->
+                                    <StackPanel Grid.Row="1" Spacing="8" HorizontalAlignment="Center" Margin="0,4">
+
+                                        <!-- Precision Hours & Minutes Pods with RepeatButtons -->
+                                        <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Center">
+
+                                            <!-- Hours Pod -->
+                                            <StackPanel Width="64" Spacing="2">
+                                                <RepeatButton Tag="{Binding Id}" Click="IncHours_Click" Delay="300" Interval="60" Width="64" Height="24" Padding="0" CornerRadius="4" HorizontalContentAlignment="Center" VerticalContentAlignment="Center">
+                                                    <FontIcon Glyph="&#xE70E;" FontSize="10"/>
+                                                </RepeatButton>
+                                                <Border Tag="{Binding Id}" Background="{ThemeResource LayerOnMicaBaseAltFillColorSecondaryBrush}" CornerRadius="8" Height="50" PointerWheelChanged="HoursPod_PointerWheelChanged" Tapped="Pod_Tapped">
+                                                    <FlyoutBase.AttachedFlyout>
+                                                        <Flyout>
+                                                            <StackPanel Spacing="8">
+                                                                <TextBlock Text="Set Hour (0-23):" FontWeight="SemiBold"/>
+                                                                <TextBox Text="{Binding Hours, Mode=TwoWay}" KeyDown="DirectInput_KeyDown" InputScope="Number" Width="100"/>
+                                                                <Button Content="Set" Tag="{Binding Id}" Click="DirectSetHours_Click" Style="{StaticResource AccentButtonStyle}"/>
+                                                            </StackPanel>
+                                                        </Flyout>
+                                                    </FlyoutBase.AttachedFlyout>
+                                                    <TextBlock Text="{Binding HoursDisplay}" FontSize="28" FontWeight="Bold" Foreground="{Binding AccentTextBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" FontFamily="Segoe UI Variable Display" Typography.NumeralAlignment="Tabular"/>
+                                                </Border>
+                                                <RepeatButton Tag="{Binding Id}" Click="DecHours_Click" Delay="300" Interval="60" Width="64" Height="24" Padding="0" CornerRadius="4" HorizontalContentAlignment="Center" VerticalContentAlignment="Center">
+                                                    <FontIcon Glyph="&#xE70D;" FontSize="10"/>
+                                                </RepeatButton>
+                                            </StackPanel>
+
+                                            <TextBlock Text=":" FontSize="28" FontWeight="Bold" VerticalAlignment="Center" Margin="0,-4,0,0" Foreground="{Binding AccentTextBrush}"/>
+
+                                            <!-- Minutes Pod -->
+                                            <StackPanel Width="64" Spacing="2">
+                                                <RepeatButton Tag="{Binding Id}" Click="IncMinutes_Click" Delay="300" Interval="50" Width="64" Height="24" Padding="0" CornerRadius="4" HorizontalContentAlignment="Center" VerticalContentAlignment="Center">
+                                                    <FontIcon Glyph="&#xE70E;" FontSize="10"/>
+                                                </RepeatButton>
+                                                <Border Tag="{Binding Id}" Background="{ThemeResource LayerOnMicaBaseAltFillColorSecondaryBrush}" CornerRadius="8" Height="50" PointerWheelChanged="MinutesPod_PointerWheelChanged" Tapped="Pod_Tapped">
+                                                    <FlyoutBase.AttachedFlyout>
+                                                        <Flyout>
+                                                            <StackPanel Spacing="8">
+                                                                <TextBlock Text="Set Minute (0-59):" FontWeight="SemiBold"/>
+                                                                <TextBox Text="{Binding Minutes, Mode=TwoWay}" KeyDown="DirectInput_KeyDown" InputScope="Number" Width="100"/>
+                                                                <Button Content="Set" Tag="{Binding Id}" Click="DirectSetMinutes_Click" Style="{StaticResource AccentButtonStyle}"/>
+                                                            </StackPanel>
+                                                        </Flyout>
+                                                    </FlyoutBase.AttachedFlyout>
+                                                    <TextBlock Text="{Binding MinutesDisplay}" FontSize="28" FontWeight="Bold" Foreground="{Binding AccentTextBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" FontFamily="Segoe UI Variable Display" Typography.NumeralAlignment="Tabular"/>
+                                                </Border>
+                                                <RepeatButton Tag="{Binding Id}" Click="DecMinutes_Click" Delay="300" Interval="50" Width="64" Height="24" Padding="0" CornerRadius="4" HorizontalContentAlignment="Center" VerticalContentAlignment="Center">
+                                                    <FontIcon Glyph="&#xE70D;" FontSize="10"/>
+                                                </RepeatButton>
+                                            </StackPanel>
+
+                                            <!-- Formatted AM/PM Indicator Tag -->
+                                            <Border Background="{ThemeResource LayerOnMicaBaseAltFillColorSecondaryBrush}" CornerRadius="6" Padding="6,4" VerticalAlignment="Center" Margin="4,0,0,0">
+                                                <TextBlock Text="{Binding AmPmText}" FontSize="12" FontWeight="Bold" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                                            </Border>
+                                        </StackPanel>
+
+                                        <!-- Live "Rings in X hrs Y mins" Countdown Pill -->
+                                        <Border Background="{Binding RingsInBadgeBackground}" CornerRadius="10" Padding="10,4" HorizontalAlignment="Center">
+                                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                                <FontIcon Glyph="&#xEA8F;" FontSize="11" Foreground="{Binding RingsInTextBrush}"/>
+                                                <TextBlock Text="{Binding TimeUntilText}" FontSize="12" FontWeight="SemiBold" Foreground="{Binding RingsInTextBrush}"/>
+                                            </StackPanel>
+                                        </Border>
+                                    </StackPanel>
+
+                                    <!-- Interactive Day Selector Pills (S M T W T F S) -->
+                                    <StackPanel Grid.Row="2" Orientation="Horizontal" Spacing="4" HorizontalAlignment="Center">
+                                        <Button Tag="{Binding SunTag}" Click="ToggleDay_Click" Content="S" Width="32" Height="32" Padding="0" CornerRadius="16" Style="{Binding SunStyle}" ToolTipService.ToolTip="Sunday"/>
+                                        <Button Tag="{Binding MonTag}" Click="ToggleDay_Click" Content="M" Width="32" Height="32" Padding="0" CornerRadius="16" Style="{Binding MonStyle}" ToolTipService.ToolTip="Monday"/>
+                                        <Button Tag="{Binding TueTag}" Click="ToggleDay_Click" Content="T" Width="32" Height="32" Padding="0" CornerRadius="16" Style="{Binding TueStyle}" ToolTipService.ToolTip="Tuesday"/>
+                                        <Button Tag="{Binding WedTag}" Click="ToggleDay_Click" Content="W" Width="32" Height="32" Padding="0" CornerRadius="16" Style="{Binding WedStyle}" ToolTipService.ToolTip="Wednesday"/>
+                                        <Button Tag="{Binding ThuTag}" Click="ToggleDay_Click" Content="T" Width="32" Height="32" Padding="0" CornerRadius="16" Style="{Binding ThuStyle}" ToolTipService.ToolTip="Thursday"/>
+                                        <Button Tag="{Binding FriTag}" Click="ToggleDay_Click" Content="F" Width="32" Height="32" Padding="0" CornerRadius="16" Style="{Binding FriStyle}" ToolTipService.ToolTip="Friday"/>
+                                        <Button Tag="{Binding SatTag}" Click="ToggleDay_Click" Content="S" Width="32" Height="32" Padding="0" CornerRadius="16" Style="{Binding SatStyle}" ToolTipService.ToolTip="Saturday"/>
+                                    </StackPanel>
+
+                                    <!-- 1-Tap Quick Day Macro Chips -->
+                                    <StackPanel Grid.Row="3" Orientation="Horizontal" Spacing="4" HorizontalAlignment="Center">
+                                        <Button Tag="{Binding Id}" Click="MacroWeekdays_Click" Content="Weekdays" FontSize="10" Padding="6,2" CornerRadius="8"/>
+                                        <Button Tag="{Binding Id}" Click="MacroWeekends_Click" Content="Weekends" FontSize="10" Padding="6,2" CornerRadius="8"/>
+                                        <Button Tag="{Binding Id}" Click="MacroEveryday_Click" Content="Everyday" FontSize="10" Padding="6,2" CornerRadius="8"/>
+                                        <Button Tag="{Binding Id}" Click="MacroOnce_Click" Content="Once" FontSize="10" Padding="6,2" CornerRadius="8"/>
+                                    </StackPanel>
+
+                                    <!-- Ringing State Actions (Snooze & Dismiss) -->
+                                    <StackPanel Grid.Row="4" Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center" Visibility="{Binding RingingActionsVisibility}">
+                                        <Button Tag="{Binding Id}" Click="SnoozeAlarm_Click" Style="{StaticResource AccentButtonStyle}" Content="Snooze (+10m)" FontSize="12" Padding="12,6" CornerRadius="14"/>
+                                        <Button Tag="{Binding Id}" Click="DismissAlarm_Click" Background="#FF334B" Foreground="White" Content="Dismiss" FontSize="12" Padding="12,6" CornerRadius="14"/>
+                                    </StackPanel>
+
+                                    <!-- Alert Tone & Snooze Interval Config -->
+                                    <Grid Grid.Row="5" ColumnSpacing="8">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="100"/>
+                                        </Grid.ColumnDefinitions>
+
+                                        <StackPanel Spacing="2">
+                                            <TextBlock Text="Alert Tone" FontSize="10" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                                            <ComboBox Tag="{Binding Id}" ItemsSource="{Binding AvailableSounds}" SelectedItem="{Binding SelectedSound, Mode=TwoWay}" SelectionChanged="SoundComboBox_SelectionChanged" HorizontalAlignment="Stretch"/>
+                                        </StackPanel>
+
+                                        <StackPanel Grid.Column="1" Spacing="2">
+                                            <TextBlock Text="Snooze" FontSize="10" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                                            <ComboBox Tag="{Binding Id}" SelectedIndex="{Binding SnoozeIndex, Mode=TwoWay}" SelectionChanged="SnoozeComboBox_SelectionChanged" HorizontalAlignment="Stretch">
+                                                <ComboBoxItem Content="5 min"/>
+                                                <ComboBoxItem Content="10 min"/>
+                                                <ComboBoxItem Content="15 min"/>
+                                            </ComboBox>
+                                        </StackPanel>
+                                    </Grid>
+                                </Grid>
+                            </Border>
+                        </DataTemplate>
+                    </GridView.ItemTemplate>
+                </GridView>
+            </StackPanel>
+        </ScrollViewer>
+
+        <!-- Floating Action Button (FAB) Pinned to Bottom-Right -->
+        <Button x:Name="FabAddAlarmButton"
+                Click="AddAlarmButton_Click"
+                Style="{StaticResource AccentButtonStyle}"
+                Width="56" 
+                Height="56" 
+                CornerRadius="28"
+                HorizontalAlignment="Right" 
+                VerticalAlignment="Bottom" 
+                Margin="0,0,28,28" 
+                Padding="0" 
+                HorizontalContentAlignment="Center" 
+                VerticalContentAlignment="Center"
+                Shadow="{StaticResource FabShadow}"
+                Translation="0,0,16">
+            <FontIcon Glyph="&#xE710;" FontSize="20"/>
+        </Button>
     </Grid>
 </Page>

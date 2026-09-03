@@ -8,47 +8,80 @@ public record WorldCityItem(
     Guid Id,
     string CityName,
     string CountryName,
+    string CountryCode,
     string TimeZoneId,
+    double Latitude,
+    double Longitude,
     TimeSpan UtcOffset,
-    string OffsetLabel
+    string OffsetLabel,
+    DateTime CurrentLocalTime,
+    int DayDifference,
+    SolarPositionInfo SolarInfo,
+    WorkdayEvaluation WorkdayInfo,
+    string? UpcomingDstAlert
 );
 
-public record TimelineHourSlot(
-    DateTime CityDateTime,
-    string FormattedTime,
-    bool IsDaylight
+public enum MatrixOverlapStatus
+{
+    GoldenOverlap,
+    ShoulderAllowed,
+    SleepConflict,
+    HolidayRestricted
+}
+
+public record OverlapHourSlot(
+    DateTime SlotUtc,
+    string FormattedUtcTime,
+    MatrixOverlapStatus Status,
+    string StatusDescription,
+    string StatusColorHex,
+    IReadOnlyList<(Guid CityId, string CityName, DateTime CityTime, WorkOverlapZone Zone, string ZoneColorHex)> CitySnapshots
 );
 
-public record CityTimelineComparison(
-    WorldCityItem City,
-    IReadOnlyList<TimelineHourSlot> Hours
+public record CircadianShiftInfo(
+    string HomeCityName,
+    string TargetCityName,
+    double TimeDifferenceHours,
+    int EstimatedAdaptationDays,
+    string Direction,
+    string MelatoninOnsetLocal,
+    string PeakCognitiveAlertnessLocal,
+    string AdaptationAdvice
 );
 
 public class WorldClockEngine
 {
     private class PinnedCity
     {
-        public Guid Id { get; } = Guid.NewGuid();
+        public Guid Id { get; }
         public string CityName { get; set; }
         public string CountryName { get; set; }
+        public string CountryCode { get; set; }
         public string TimeZoneId { get; set; }
+        public double Latitude { get; set; }
+        public double Longitude { get; set; }
 
-        public PinnedCity(string cityName, string countryName, string timeZoneId)
+        public PinnedCity(Guid id, string cityName, string countryName, string countryCode, string timeZoneId, double latitude, double longitude)
         {
+            Id = id;
             CityName = cityName;
             CountryName = countryName;
+            CountryCode = countryCode;
             TimeZoneId = timeZoneId;
+            Latitude = latitude;
+            Longitude = longitude;
         }
     }
 
     private readonly Dictionary<Guid, PinnedCity> _cities = new();
     private readonly object _lock = new();
 
-    public Guid AddCity(string cityName, string countryName, string timeZoneId)
+    public Guid AddCity(string cityName, string countryName, string countryCode, string timeZoneId, double latitude, double longitude, Guid? customId = null)
     {
         lock (_lock)
         {
-            var city = new PinnedCity(cityName, countryName, timeZoneId);
+            var id = customId ?? Guid.NewGuid();
+            var city = new PinnedCity(id, cityName, countryName, countryCode, timeZoneId, latitude, longitude);
             _cities[city.Id] = city;
             return city.Id;
         }
@@ -62,119 +95,237 @@ public class WorldClockEngine
         }
     }
 
-    public IReadOnlyList<WorldCityItem> GetPinnedCities(DateTime? referenceUtc = null)
+    public void ClearAllCities()
     {
         lock (_lock)
         {
-            DateTime utcNow = referenceUtc ?? DateTime.UtcNow;
+            _cities.Clear();
+        }
+    }
+
+    public IReadOnlyList<WorldCityItem> GetScrubbedCities(DateTime referenceUtc)
+    {
+        lock (_lock)
+        {
             var list = new List<WorldCityItem>();
-
             foreach (var city in _cities.Values)
             {
-                list.Add(ToItem(city, utcNow));
+                list.Add(EvaluateCity(city, referenceUtc));
             }
-
             return list;
         }
     }
 
-    public CityTimelineComparison? CalculateCityTimeline(Guid cityId, DateTime referenceUtc, int totalHours = 24)
+    public IReadOnlyList<OverlapHourSlot> CalculateGlobalOverlapMatrix(DateTime startUtc, int totalHours = 24)
     {
         lock (_lock)
         {
-            if (!_cities.TryGetValue(cityId, out var city)) return null;
+            var slots = new List<OverlapHourSlot>();
+            var cities = _cities.Values.ToList();
 
-            var item = ToItem(city, referenceUtc);
-            var slots = GenerateTimelineSlots(city.TimeZoneId, referenceUtc, totalHours);
-
-            return new CityTimelineComparison(item, slots);
-        }
-    }
-
-    public IReadOnlyList<CityTimelineComparison> CalculateAllTimelines(DateTime referenceUtc, int totalHours = 24)
-    {
-        lock (_lock)
-        {
-            var list = new List<CityTimelineComparison>();
-
-            foreach (var city in _cities.Values)
+            for (int h = 0; h < totalHours; h++)
             {
-                var item = ToItem(city, referenceUtc);
-                var slots = GenerateTimelineSlots(city.TimeZoneId, referenceUtc, totalHours);
-                list.Add(new CityTimelineComparison(item, slots));
+                DateTime currentUtc = startUtc.AddHours(h);
+                var citySnapshots = new List<(Guid CityId, string CityName, DateTime CityTime, WorkOverlapZone Zone, string ZoneColorHex)>();
+
+                bool hasSleepConflict = false;
+                bool hasHolidayConflict = false;
+                int greenCount = 0;
+
+                foreach (var city in cities)
+                {
+                    var tz = ResolveTimeZone(city.TimeZoneId);
+                    DateTime cityTime = TimeZoneInfo.ConvertTimeFromUtc(currentUtc, tz);
+                    var workInfo = WorkweekIntelligence.Evaluate(cityTime, city.CountryCode);
+
+                    citySnapshots.Add((city.Id, city.CityName, cityTime, workInfo.Zone, workInfo.ZoneColorHex));
+
+                    if (workInfo.Zone == WorkOverlapZone.RedDeepSleep) hasSleepConflict = true;
+                    if (workInfo.Zone == WorkOverlapZone.HolidayRestricted) hasHolidayConflict = true;
+                    if (workInfo.Zone == WorkOverlapZone.GreenCoreWork) greenCount++;
+                }
+
+                MatrixOverlapStatus status;
+                string desc;
+                string color;
+
+                if (cities.Count == 0)
+                {
+                    status = MatrixOverlapStatus.ShoulderAllowed;
+                    desc = "No pinned cities selected.";
+                    color = "#FFB900";
+                }
+                else if (hasSleepConflict)
+                {
+                    status = MatrixOverlapStatus.SleepConflict;
+                    desc = "Sleep Conflict (One or more participants are sleeping)";
+                    color = "#FF334B";
+                }
+                else if (hasHolidayConflict)
+                {
+                    status = MatrixOverlapStatus.HolidayRestricted;
+                    desc = "Holiday Conflict";
+                    color = "#FFB900";
+                }
+                else if (greenCount >= Math.Max(1, cities.Count / 2))
+                {
+                    status = MatrixOverlapStatus.GoldenOverlap;
+                    desc = "Golden Window (Mutual Core Business Hours)";
+                    color = "#107C41";
+                }
+                else
+                {
+                    status = MatrixOverlapStatus.ShoulderAllowed;
+                    desc = "Flexible Hours (Early morning / Evening)";
+                    color = "#FFB900";
+                }
+
+                slots.Add(new OverlapHourSlot(
+                    SlotUtc: currentUtc,
+                    FormattedUtcTime: currentUtc.ToString("HH:mm UTC"),
+                    Status: status,
+                    StatusDescription: desc,
+                    StatusColorHex: color,
+                    CitySnapshots: citySnapshots
+                ));
             }
 
-            return list;
+            return slots;
         }
     }
 
-    public static string FormatOffsetLabel(TimeSpan offsetFromLocal)
+    public CircadianShiftInfo? CalculateCircadianPhaseShift(Guid homeCityId, Guid targetCityId, DateTime referenceUtc)
     {
-        if (offsetFromLocal == TimeSpan.Zero) return "Same time as local time";
-
-        string direction = offsetFromLocal > TimeSpan.Zero ? "ahead" : "behind";
-        TimeSpan abs = offsetFromLocal.Duration();
-
-        if (abs.Minutes == 0)
+        lock (_lock)
         {
-            return $"{abs.Hours} hour{(abs.Hours > 1 ? "s" : "")} {direction}";
-        }
+            if (!_cities.TryGetValue(homeCityId, out var home) || !_cities.TryGetValue(targetCityId, out var target))
+            {
+                return null;
+            }
 
-        return $"{abs.Hours} hour{(abs.Hours > 1 ? "s" : "")} {abs.Minutes} minute{(abs.Minutes > 1 ? "s" : "")} {direction}";
+            var homeTz = ResolveTimeZone(home.TimeZoneId);
+            var targetTz = ResolveTimeZone(target.TimeZoneId);
+
+            DateTime homeTime = TimeZoneInfo.ConvertTimeFromUtc(referenceUtc, homeTz);
+            DateTime targetTime = TimeZoneInfo.ConvertTimeFromUtc(referenceUtc, targetTz);
+
+            TimeSpan offsetDiff = targetTz.GetUtcOffset(referenceUtc) - homeTz.GetUtcOffset(referenceUtc);
+            double diffHours = Math.Round(offsetDiff.TotalHours, 1);
+
+            string direction = diffHours >= 0 ? "Eastward" : "Westward";
+            double absHours = Math.Abs(diffHours);
+
+            int adaptationDays = (int)Math.Ceiling(diffHours >= 0 ? absHours * 1.0 : absHours / 1.5);
+            if (adaptationDays == 0) adaptationDays = 1;
+
+            DateTime homeMelatoninTime = homeTime.Date.AddHours(21);
+            DateTime targetMelatoninTime = homeMelatoninTime.Add(offsetDiff);
+
+            DateTime homePeakAlertness = homeTime.Date.AddHours(10);
+            DateTime targetPeakAlertness = homePeakAlertness.Add(offsetDiff);
+
+            string advice = diffHours > 0
+                ? "Eastward travel phase advance: Seek bright morning light at destination and avoid evening light."
+                : "Westward travel phase delay: Seek late afternoon light at destination to push body clock back.";
+
+            return new CircadianShiftInfo(
+                HomeCityName: home.CityName,
+                TargetCityName: target.CityName,
+                TimeDifferenceHours: diffHours,
+                EstimatedAdaptationDays: adaptationDays,
+                Direction: direction,
+                MelatoninOnsetLocal: targetMelatoninTime.ToString("h:mm tt"),
+                PeakCognitiveAlertnessLocal: targetPeakAlertness.ToString("h:mm tt"),
+                AdaptationAdvice: advice
+            );
+        }
     }
 
-    private static WorldCityItem ToItem(PinnedCity city, DateTime utcNow)
+    public static string? GetUpcomingDstTransition(TimeZoneInfo tz, DateTime referenceUtc)
     {
-        TimeZoneInfo tz = TimeZoneInfo.Utc;
         try
         {
-            tz = TimeZoneInfo.FindSystemTimeZoneById(city.TimeZoneId);
-        }
-        catch
-        {
-            // Fallback for invalid ID
-        }
+            bool currentDst = tz.IsDaylightSavingTime(referenceUtc);
 
-        DateTime cityLocal = TimeZoneInfo.ConvertTimeFromUtc(utcNow, tz);
-        DateTime systemLocal = utcNow.ToLocalTime();
+            for (int d = 1; d <= 30; d++)
+            {
+                DateTime checkUtc = referenceUtc.AddDays(d);
+                bool futureDst = tz.IsDaylightSavingTime(checkUtc);
+
+                if (currentDst != futureDst)
+                {
+                    string transitionType = futureDst ? "DST Starts (+1h)" : "DST Ends (-1h)";
+                    return $"⚠️ Changes clock in {d} day{(d > 1 ? "s" : "")} ({transitionType})";
+                }
+            }
+        }
+        catch { }
+
+        return null;
+    }
+
+    private static WorldCityItem EvaluateCity(PinnedCity city, DateTime referenceUtc)
+    {
+        var tz = ResolveTimeZone(city.TimeZoneId);
+
+        DateTime cityLocal = TimeZoneInfo.ConvertTimeFromUtc(referenceUtc, tz);
+        DateTime systemLocal = referenceUtc.ToLocalTime();
 
         TimeSpan offsetFromLocal = cityLocal - systemLocal;
-        TimeSpan utcOffset = tz.GetUtcOffset(utcNow);
+        TimeSpan utcOffset = tz.GetUtcOffset(referenceUtc);
+
+        int dayDiff = (cityLocal.Date - systemLocal.Date).Days;
+
+        var solar = SolarCalculator.Calculate(city.Latitude, city.Longitude, referenceUtc);
+        var workday = WorkweekIntelligence.Evaluate(cityLocal, city.CountryCode);
+        string? dstAlert = GetUpcomingDstTransition(tz, referenceUtc);
 
         return new WorldCityItem(
             Id: city.Id,
             CityName: city.CityName,
             CountryName: city.CountryName,
+            CountryCode: city.CountryCode,
             TimeZoneId: city.TimeZoneId,
+            Latitude: city.Latitude,
+            Longitude: city.Longitude,
             UtcOffset: utcOffset,
-            OffsetLabel: FormatOffsetLabel(offsetFromLocal)
+            OffsetLabel: FormatOffsetLabel(offsetFromLocal, utcOffset),
+            CurrentLocalTime: cityLocal,
+            DayDifference: dayDiff,
+            SolarInfo: solar,
+            WorkdayInfo: workday,
+            UpcomingDstAlert: dstAlert
         );
     }
 
-    private static List<TimelineHourSlot> GenerateTimelineSlots(string timeZoneId, DateTime startUtc, int totalHours)
+    public static string FormatOffsetLabel(TimeSpan offsetFromLocal, TimeSpan utcOffset)
     {
-        TimeZoneInfo tz = TimeZoneInfo.Utc;
+        string utcPart = $"UTC{(utcOffset.Hours >= 0 ? $"+{utcOffset.Hours}" : $"{utcOffset.Hours}")}{(utcOffset.Minutes != 0 ? $":{Math.Abs(utcOffset.Minutes):D2}" : "")}";
+
+        if (offsetFromLocal == TimeSpan.Zero)
+        {
+            return $"{utcPart} · Same as local";
+        }
+
+        string direction = offsetFromLocal > TimeSpan.Zero ? "ahead" : "behind";
+        TimeSpan abs = offsetFromLocal.Duration();
+
+        string diffText = abs.Minutes == 0
+            ? $"{abs.Hours}h {direction}"
+            : $"{abs.Hours}h {abs.Minutes}m {direction}";
+
+        return $"{utcPart} · {diffText}";
+    }
+
+    public static TimeZoneInfo ResolveTimeZone(string timeZoneId)
+    {
         try
         {
-            tz = TimeZoneInfo.FindSystemTimeZoneById(timeZoneId);
+            return TimeZoneInfo.FindSystemTimeZoneById(timeZoneId);
         }
         catch
         {
-            // Fallback
+            return TimeZoneInfo.Utc;
         }
-
-        var slots = new List<TimelineHourSlot>();
-        for (int i = 0; i < totalHours; i++)
-        {
-            DateTime currentUtc = startUtc.AddHours(i);
-            DateTime cityTime = TimeZoneInfo.ConvertTimeFromUtc(currentUtc, tz);
-
-            bool isDaylight = cityTime.Hour >= 6 && cityTime.Hour < 18;
-            string formatted = cityTime.ToString("h:mm tt");
-
-            slots.Add(new TimelineHourSlot(cityTime, formatted, isDaylight));
-        }
-
-        return slots;
     }
 }

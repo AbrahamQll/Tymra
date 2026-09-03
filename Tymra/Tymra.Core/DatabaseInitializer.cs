@@ -86,6 +86,27 @@ public static class DatabaseInitializer
                 Key TEXT PRIMARY KEY,
                 Value TEXT NOT NULL
             );
+
+            CREATE TABLE IF NOT EXISTS Alarms (
+                Id TEXT PRIMARY KEY,
+                Title TEXT NOT NULL,
+                TimeOfDayTicks INTEGER NOT NULL,
+                Days INTEGER NOT NULL DEFAULT 0,
+                SoundName TEXT NOT NULL DEFAULT 'Alert_01',
+                IsEnabled INTEGER NOT NULL DEFAULT 1,
+                SnoozeMinutes INTEGER NOT NULL DEFAULT 10
+            );
+
+            CREATE TABLE IF NOT EXISTS PinnedWorldCities (
+                Id TEXT PRIMARY KEY,
+                CityName TEXT NOT NULL,
+                CountryName TEXT NOT NULL,
+                CountryCode TEXT NOT NULL,
+                TimeZoneId TEXT NOT NULL,
+                Latitude REAL NOT NULL,
+                Longitude REAL NOT NULL,
+                SortOrder INTEGER NOT NULL DEFAULT 0
+            );
             """;
         cmd.ExecuteNonQuery();
 
