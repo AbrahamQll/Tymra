@@ -22,15 +22,14 @@ public class StopwatchPersistenceRepository
         var builder = new SqliteConnectionStringBuilder
         {
             DataSource = dbPath,
-            Mode = SqliteOpenMode.ReadWrite
+            Mode = SqliteOpenMode.ReadWriteCreate
         };
         _connectionString = builder.ConnectionString;
     }
 
     public void SaveSession(StopwatchSessionItem session, long startTimestampUnix)
     {
-        using var connection = new SqliteConnection(_connectionString);
-        connection.Open();
+        using var connection = DatabaseInitializer.OpenConnection(_connectionString);
 
         using var transaction = connection.BeginTransaction();
 
@@ -89,8 +88,7 @@ public class StopwatchPersistenceRepository
 
     public void DeleteSession(Guid id)
     {
-        using var connection = new SqliteConnection(_connectionString);
-        connection.Open();
+        using var connection = DatabaseInitializer.OpenConnection(_connectionString);
 
         using var cmd = connection.CreateCommand();
         cmd.CommandText = "DELETE FROM StopwatchSessions WHERE Id = @id;";
@@ -100,8 +98,7 @@ public class StopwatchPersistenceRepository
 
     public List<PersistedStopwatchSession> LoadAllSessions()
     {
-        using var connection = new SqliteConnection(_connectionString);
-        connection.Open();
+        using var connection = DatabaseInitializer.OpenConnection(_connectionString);
 
         var sessions = new List<PersistedStopwatchSession>();
 
@@ -113,7 +110,7 @@ public class StopwatchPersistenceRepository
             while (reader.Read())
             {
                 Guid id = Guid.Parse(reader.GetString(0));
-                string name = reader.GetString(1);
+                string name = reader.IsDBNull(1) ? "Stopwatch" : reader.GetString(1);
                 long startUnix = reader.GetInt64(2);
                 double accSec = reader.GetDouble(3);
                 bool isRunning = reader.GetInt32(4) == 1;
@@ -122,25 +119,32 @@ public class StopwatchPersistenceRepository
             }
         }
 
-        foreach (var session in sessions)
+        var sessionsById = new Dictionary<Guid, PersistedStopwatchSession>();
+        foreach (var s in sessions)
+        {
+            sessionsById[s.Id] = s;
+        }
+
+        if (sessionsById.Count > 0)
         {
             using var lapCmd = connection.CreateCommand();
             lapCmd.CommandText = """
-                SELECT LapNumber, LapDurationSeconds, TotalDurationSeconds, IsFastest, IsSlowest
+                SELECT SessionId, LapNumber, LapDurationSeconds, TotalDurationSeconds, IsFastest, IsSlowest
                 FROM StopwatchLaps
-                WHERE SessionId = @sessionId
-                ORDER BY LapNumber ASC;
+                ORDER BY SessionId ASC, LapNumber ASC;
                 """;
-            lapCmd.Parameters.AddWithValue("@sessionId", session.Id.ToString());
 
             using var lapReader = lapCmd.ExecuteReader();
             while (lapReader.Read())
             {
-                int lapNum = lapReader.GetInt32(0);
-                double lapSec = lapReader.GetDouble(1);
-                double totalSec = lapReader.GetDouble(2);
-                bool isFastest = lapReader.GetInt32(3) == 1;
-                bool isSlowest = lapReader.GetInt32(4) == 1;
+                if (!Guid.TryParse(lapReader.GetString(0), out Guid sessionId)) continue;
+                if (!sessionsById.TryGetValue(sessionId, out var session)) continue;
+
+                int lapNum = lapReader.GetInt32(1);
+                double lapSec = lapReader.GetDouble(2);
+                double totalSec = lapReader.GetDouble(3);
+                bool isFastest = lapReader.GetInt32(4) == 1;
+                bool isSlowest = lapReader.GetInt32(5) == 1;
 
                 session.Laps.Add(new LapEntry(
                     LapNumber: lapNum,

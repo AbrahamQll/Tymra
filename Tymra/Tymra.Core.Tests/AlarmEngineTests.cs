@@ -43,7 +43,7 @@ public class AlarmEngineTests
     {
         var engine = new AlarmEngine();
         var refUtc = new DateTime(2026, 8, 17, 7, 0, 0, DateTimeKind.Utc);
-        Guid id = engine.CreateAlarm("Morning Workout", new TimeOnly(7, 30), AlarmDays.None, referenceUtc: refUtc);
+        Guid id = engine.CreateAlarm("Morning Workout", new TimeOnly(7, 30), AlarmDays.None, referenceTime: refUtc);
 
         var triggerBefore = engine.CheckAndTriggerAlarms(refUtc.AddMinutes(15)); // 7:15 AM
         Assert.Empty(triggerBefore);
@@ -59,15 +59,15 @@ public class AlarmEngineTests
     {
         var engine = new AlarmEngine();
         var refUtc = new DateTime(2026, 8, 17, 7, 0, 0, DateTimeKind.Utc);
-        Guid id = engine.CreateAlarm("Alarm", new TimeOnly(7, 0), AlarmDays.None, snoozeMinutes: 10, referenceUtc: refUtc);
+        Guid id = engine.CreateAlarm("Alarm", new TimeOnly(7, 0), AlarmDays.None, snoozeMinutes: 10, referenceTime: refUtc);
 
         engine.CheckAndTriggerAlarms(refUtc);
-        engine.SnoozeAlarm(id, referenceUtc: refUtc);
+        engine.SnoozeAlarm(id, referenceTime: refUtc);
 
         var alarm = engine.GetAlarm(id);
         Assert.NotNull(alarm);
         Assert.False(alarm.IsRinging);
-        Assert.Equal(refUtc.AddMinutes(10), alarm.NextOccurrenceUtc);
+        Assert.Equal(refUtc.AddMinutes(10), alarm.NextOccurrence);
     }
 
     [Fact]
@@ -75,13 +75,62 @@ public class AlarmEngineTests
     {
         var engine = new AlarmEngine();
         var refUtc = new DateTime(2026, 8, 17, 7, 0, 0, DateTimeKind.Utc);
-        Guid id = engine.CreateAlarm("Alarm", new TimeOnly(8, 0), AlarmDays.None, referenceUtc: refUtc);
+        Guid id = engine.CreateAlarm("Alarm", new TimeOnly(8, 0), AlarmDays.None, referenceTime: refUtc);
 
         engine.ToggleAlarm(id, false);
 
         var alarm = engine.GetAlarm(id);
         Assert.NotNull(alarm);
         Assert.False(alarm.IsEnabled);
-        Assert.Null(alarm.NextOccurrenceUtc);
+        Assert.Null(alarm.NextOccurrence);
+    }
+
+    [Fact]
+    public void RestoreAlarm_PreservesExplicitNextOccurrence()
+    {
+        var engine = new AlarmEngine();
+        var snoozedTarget = new DateTime(2026, 8, 17, 7, 15, 0, DateTimeKind.Local);
+        var item = new AlarmItem(
+            Id: Guid.NewGuid(),
+            Title: "Snoozed Alarm",
+            TimeOfDay: new TimeOnly(7, 0),
+            Days: AlarmDays.Everyday,
+            SoundName: "Alert_01",
+            IsEnabled: true,
+            SnoozeMinutes: 10,
+            NextOccurrence: snoozedTarget,
+            IsRinging: false
+        );
+
+        engine.RestoreAlarm(item);
+        var restored = engine.GetAlarm(item.Id);
+
+        Assert.NotNull(restored);
+        Assert.Equal(snoozedTarget, restored.NextOccurrence);
+    }
+
+    [Fact]
+    public void SnoozeAlarm_ZeroOverride_FallsBackToAlarmSnoozeMinutes()
+    {
+        var engine = new AlarmEngine();
+        var refUtc = new DateTime(2026, 8, 17, 7, 0, 0, DateTimeKind.Utc);
+        Guid id = engine.CreateAlarm("Alarm", new TimeOnly(7, 0), AlarmDays.None, snoozeMinutes: 12, referenceTime: refUtc);
+
+        engine.SnoozeAlarm(id, overrideSnoozeMinutes: 0, referenceTime: refUtc);
+        Assert.Equal(refUtc.AddMinutes(12), engine.GetAlarm(id)!.NextOccurrence);
+    }
+
+    [Fact]
+    public void UpdateAlarmDetails_ClearsIsRingingState()
+    {
+        var engine = new AlarmEngine();
+        var refTime = new DateTime(2026, 8, 17, 7, 0, 0, DateTimeKind.Local);
+        Guid id = engine.CreateAlarm("Alarm", new TimeOnly(7, 0), AlarmDays.None, referenceTime: refTime.AddMinutes(-1));
+
+        engine.CheckAndTriggerAlarms(refTime);
+        Assert.True(engine.GetAlarm(id)!.IsRinging);
+
+        engine.UpdateAlarmDetails(id, "Updated", new TimeOnly(8, 0), AlarmDays.None, "Alert_01", 10);
+        Assert.False(engine.GetAlarm(id)!.IsRinging);
     }
 }

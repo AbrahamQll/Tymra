@@ -42,8 +42,7 @@ namespace Tymra.UI
 
             DailyGroupsItemsControl.ItemsSource = _dailyGroups;
 
-            string dbPath = Path.Combine(AppContext.BaseDirectory, "tymra.db");
-            _repository = new WorkTrackingRepository(dbPath);
+            _repository = MainWindow.Current?.WorkRepository;
 
             TopTrackerBar.OnTimerStateChanged += isRunning =>
             {
@@ -56,6 +55,13 @@ namespace Tymra.UI
             base.OnNavigatedTo(e);
             TopTrackerBar.RefreshProjects();
             TopTrackerBar.CheckAndRestoreActiveEntry();
+
+            if (MainWindow.Current?.PendingResumeEntry is WorkTimeEntry pending)
+            {
+                MainWindow.Current.PendingResumeEntry = null;
+                TopTrackerBar.ResumeEntry(pending);
+            }
+
             RefreshDailyGroups();
         }
 
@@ -69,6 +75,22 @@ namespace Tymra.UI
 
             var groups = _repository.GetDailyGroupedEntries(startUnix, endUnix);
 
+            // Always keep the active running entry visible even if it started more than 90 days ago
+            var activeEntry = _repository.GetActiveEntry();
+            if (activeEntry != null && !groups.Any(g => g.Entries.Any(e => e.Id == activeEntry.Id)))
+            {
+                DateTime activeDate = DateTimeOffset.FromUnixTimeSeconds(activeEntry.StartTimestampUnix).ToLocalTime().Date;
+                var activeSpan = activeEntry.Duration;
+                groups.Add(new DailyGroupedTimeEntries(
+                    activeDate,
+                    activeDate.ToString("dddd dd/MM/yyyy"),
+                    activeSpan,
+                    $"{(int)activeSpan.TotalHours:D1}:{activeSpan.Minutes:D2}:{activeSpan.Seconds:D2}",
+                    new List<WorkTimeEntry> { activeEntry }
+                ));
+                groups = groups.OrderByDescending(g => g.Date).ToList();
+            }
+
             _dailyGroups.Clear();
             foreach (var g in groups)
             {
@@ -76,7 +98,7 @@ namespace Tymra.UI
 
                 foreach (var e in g.Entries)
                 {
-                    var brush = new SolidColorBrush(ParseHexColor(e.ProjectColorHex));
+                    var brush = new SolidColorBrush(ColorHelper.ParseHexColor(e.ProjectColorHex));
                     string clientText = string.IsNullOrEmpty(e.ClientName) ? "" : $"• {e.ClientName}";
                     var billableVis = e.IsBillable ? Visibility.Visible : Visibility.Collapsed;
                     var tagVis = !string.IsNullOrEmpty(e.Tags) ? Visibility.Visible : Visibility.Collapsed;
@@ -102,6 +124,11 @@ namespace Tymra.UI
                     Entries: entryItems
                 ));
             }
+
+            if (EmptyEntriesText != null)
+            {
+                EmptyEntriesText.Visibility = _dailyGroups.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+            }
         }
 
         private void ContinueEntry_Click(object sender, RoutedEventArgs e)
@@ -124,25 +151,15 @@ namespace Tymra.UI
         {
             if (sender is Button btn && btn.Tag is long id)
             {
+                var active = _repository?.GetActiveEntry();
                 _repository?.DeleteEntry(id);
+                if (active != null && active.Id == id)
+                {
+                    MainWindow.Current?.NotifyActiveEntryChanged();
+                }
                 RefreshDailyGroups();
             }
         }
 
-        private static Windows.UI.Color ParseHexColor(string hex)
-        {
-            hex = hex.Replace("#", "");
-            byte a = 255;
-            byte r = 0, g = 120, b = 212;
-
-            if (hex.Length == 6)
-            {
-                r = Convert.ToByte(hex[..2], 16);
-                g = Convert.ToByte(hex.Substring(2, 2), 16);
-                b = Convert.ToByte(hex.Substring(4, 2), 16);
-            }
-
-            return Windows.UI.Color.FromArgb(a, r, g, b);
-        }
     }
 }

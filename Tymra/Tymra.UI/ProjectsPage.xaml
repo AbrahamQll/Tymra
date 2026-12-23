@@ -104,6 +104,7 @@
                 </Grid>
 
                 <!-- Projects List -->
+                <TextBlock x:Name="EmptyProjectsText" Grid.Row="1" Text="No projects yet. Click '+ New Project' above to create one." FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Margin="8,10" Visibility="Collapsed"/>
                 <ListView x:Name="ProjectsListView" Grid.Row="1" SelectionMode="None">
                     <ListView.ItemTemplate>
                         <DataTemplate>
@@ -133,10 +134,15 @@
                                     <TextBlock Text="{Binding BillableBadgeText}" FontSize="10" FontWeight="Bold" Foreground="{Binding BillableBadgeForeground}"/>
                                 </Border>
 
-                                <!-- Delete -->
-                                <Button Grid.Column="4" Tag="{Binding Id}" Click="DeleteProject_Click" Width="28" Height="28" Padding="0" CornerRadius="14" ToolTipService.ToolTip="Delete project">
-                                    <FontIcon Glyph="&#xE74D;" FontSize="10"/>
-                                </Button>
+                                <!-- Edit & Delete -->
+                                <StackPanel Grid.Column="4" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                                    <Button Tag="{Binding Id}" Click="EditProject_Click" Width="28" Height="28" Padding="0" CornerRadius="14" AutomationProperties.Name="Edit project" ToolTipService.ToolTip="Edit project">
+                                        <FontIcon Glyph="&#xE70F;" FontSize="10"/>
+                                    </Button>
+                                    <Button Tag="{Binding Id}" Click="DeleteProject_Click" Width="28" Height="28" Padding="0" CornerRadius="14" AutomationProperties.Name="Delete project" ToolTipService.ToolTip="Delete project">
+                                        <FontIcon Glyph="&#xE74D;" FontSize="10"/>
+                                    </Button>
+                                </StackPanel>
                             </Grid>
                         </DataTemplate>
                     </ListView.ItemTemplate>
@@ -165,6 +171,7 @@
                 </Grid>
 
                 <!-- Clients List -->
+                <TextBlock x:Name="EmptyClientsText" Grid.Row="1" Text="No clients yet. Click '+ New Client' above to add one." FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Margin="8,10" Visibility="Collapsed"/>
                 <ListView x:Name="ClientsListView" Grid.Row="1" SelectionMode="None">
                     <ListView.ItemTemplate>
                         <DataTemplate>
@@ -180,9 +187,14 @@
                                 <TextBlock Grid.Column="1" Text="{Binding CurrencySymbol}" FontSize="12" VerticalAlignment="Center"/>
                                 <TextBlock Grid.Column="2" Text="{Binding FormattedRate}" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center"/>
 
-                                <Button Grid.Column="3" Tag="{Binding Id}" Click="DeleteClient_Click" Width="28" Height="28" Padding="0" CornerRadius="14" ToolTipService.ToolTip="Delete client">
-                                    <FontIcon Glyph="&#xE74D;" FontSize="10"/>
-                                </Button>
+                                <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                                    <Button Tag="{Binding Id}" Click="EditClient_Click" Width="28" Height="28" Padding="0" CornerRadius="14" AutomationProperties.Name="Edit client" ToolTipService.ToolTip="Edit client">
+                                        <FontIcon Glyph="&#xE70F;" FontSize="10"/>
+                                    </Button>
+                                    <Button Tag="{Binding Id}" Click="DeleteClient_Click" Width="28" Height="28" Padding="0" CornerRadius="14" AutomationProperties.Name="Delete client" ToolTipService.ToolTip="Delete client">
+                                        <FontIcon Glyph="&#xE74D;" FontSize="10"/>
+                                    </Button>
+                                </StackPanel>
                             </Grid>
                         </DataTemplate>
                     </ListView.ItemTemplate>

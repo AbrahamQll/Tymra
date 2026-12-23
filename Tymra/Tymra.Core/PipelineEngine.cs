@@ -230,76 +230,98 @@ public class PipelineEngine
 
     public void CompleteStepEarly(Guid nodeId)
     {
+        PipelineNodeItem? completedItem = null;
         lock (_lock)
         {
             if (!_nodes.TryGetValue(nodeId, out var node)) return;
+            if (node.Status == PipelineNodeStatus.Completed) return;
 
             node.Status = PipelineNodeStatus.Completed;
             node.RemainingAtStart = TimeSpan.Zero;
             node.StartTicks = 0;
 
-            OnNodeCompleted?.Invoke(ComputeItem(node));
+            completedItem = SnapshotNode(node, TimeSpan.Zero, 100.0);
             EvaluateBranchingAndTriggerDownstream(node);
+        }
+
+        if (completedItem != null)
+        {
+            OnNodeCompleted?.Invoke(completedItem);
         }
     }
 
     // Topological Time-Slice Simulator for accurate DAG cascade
     public void EvaluateDeltaTime(TimeSpan delta)
     {
+        List<PipelineNodeItem> completedItems;
         lock (_lock)
         {
-            if (delta <= TimeSpan.Zero) return;
+            completedItems = EvaluateDeltaTimeLocked(delta);
+        }
 
-            TimeSpan remainingDelta = delta;
+        foreach (var item in completedItems)
+        {
+            OnNodeCompleted?.Invoke(item);
+        }
+    }
 
-            while (remainingDelta > TimeSpan.Zero)
+    private List<PipelineNodeItem> EvaluateDeltaTimeLocked(TimeSpan delta)
+    {
+        var completedItems = new List<PipelineNodeItem>();
+        if (delta <= TimeSpan.Zero) return completedItems;
+
+        TimeSpan remainingDelta = delta;
+
+        while (remainingDelta > TimeSpan.Zero)
+        {
+            var runningNodes = _nodes.Values.Where(n => n.Status == PipelineNodeStatus.Running).ToList();
+            if (runningNodes.Count == 0) break;
+
+            // Find smallest remaining duration among active running nodes
+            TimeSpan minRemaining = runningNodes.Min(n => n.RemainingAtStart);
+
+            if (remainingDelta < minRemaining)
             {
-                var runningNodes = _nodes.Values.Where(n => n.Status == PipelineNodeStatus.Running).ToList();
-                if (runningNodes.Count == 0) break;
-
-                // Find smallest remaining duration among active running nodes
-                TimeSpan minRemaining = runningNodes.Min(n => n.RemainingAtStart);
-
-                if (remainingDelta < minRemaining)
+                foreach (var node in runningNodes)
                 {
-                    foreach (var node in runningNodes)
-                    {
-                        node.RemainingAtStart -= remainingDelta;
-                    }
-                    remainingDelta = TimeSpan.Zero;
+                    node.RemainingAtStart -= remainingDelta;
                 }
-                else
-                {
-                    foreach (var node in runningNodes)
-                    {
-                        node.RemainingAtStart -= minRemaining;
-                    }
-                    remainingDelta -= minRemaining;
-
-                    // Complete finished nodes and trigger their children
-                    foreach (var completedNode in runningNodes.Where(n => n.RemainingAtStart <= TimeSpan.Zero).ToList())
-                    {
-                        completedNode.RemainingAtStart = TimeSpan.Zero;
-                        completedNode.Status = PipelineNodeStatus.Completed;
-                        completedNode.StartTicks = 0;
-
-                        OnNodeCompleted?.Invoke(ComputeItem(completedNode));
-                        EvaluateBranchingAndTriggerDownstream(completedNode);
-                    }
-                }
+                remainingDelta = TimeSpan.Zero;
             }
-
-            // Sync start ticks for nodes that remain running after simulation
-            long nowTicks = MonotonicClock.GetTimestampTicks();
-            foreach (var node in _nodes.Values.Where(n => n.Status == PipelineNodeStatus.Running))
+            else
             {
-                node.StartTicks = nowTicks;
+                foreach (var node in runningNodes)
+                {
+                    node.RemainingAtStart -= minRemaining;
+                }
+                remainingDelta -= minRemaining;
+
+                // Complete finished nodes and trigger their children
+                foreach (var completedNode in runningNodes.Where(n => n.RemainingAtStart <= TimeSpan.Zero).ToList())
+                {
+                    completedNode.RemainingAtStart = TimeSpan.Zero;
+                    completedNode.Status = PipelineNodeStatus.Completed;
+                    completedNode.StartTicks = 0;
+
+                    completedItems.Add(SnapshotNode(completedNode, TimeSpan.Zero, 100.0));
+                    EvaluateBranchingAndTriggerDownstream(completedNode);
+                }
             }
         }
+
+        // Sync start ticks for nodes that remain running after simulation
+        long nowTicks = MonotonicClock.GetTimestampTicks();
+        foreach (var node in _nodes.Values.Where(n => n.Status == PipelineNodeStatus.Running))
+        {
+            node.StartTicks = nowTicks;
+        }
+
+        return completedItems;
     }
 
     public void RestoreGraph(List<PipelineNodeItem> loadedNodes, List<(Guid Source, Guid Target)> connections, long backgroundDeltaSeconds)
     {
+        List<PipelineNodeItem> completedItems = new();
         lock (_lock)
         {
             _nodes.Clear();
@@ -330,7 +352,7 @@ public class PipelineEngine
             // Run topological simulation over the background elapsed seconds
             if (backgroundDeltaSeconds > 0)
             {
-                EvaluateDeltaTime(TimeSpan.FromSeconds(backgroundDeltaSeconds));
+                completedItems = EvaluateDeltaTimeLocked(TimeSpan.FromSeconds(backgroundDeltaSeconds));
             }
             else
             {
@@ -341,28 +363,48 @@ public class PipelineEngine
                 }
             }
         }
+
+        foreach (var item in completedItems)
+        {
+            OnNodeCompleted?.Invoke(item);
+        }
     }
 
     public PipelineNodeItem? GetNode(Guid id)
     {
+        PipelineNodeItem? completedItem = null;
+        PipelineNodeItem? result = null;
         lock (_lock)
         {
             if (!_nodes.TryGetValue(id, out var node)) return null;
-            return ComputeItem(node);
+            result = ComputeItem(node, out completedItem);
         }
+
+        if (completedItem != null)
+        {
+            OnNodeCompleted?.Invoke(completedItem);
+        }
+        return result;
     }
 
     public IReadOnlyList<PipelineNodeItem> GetAllNodes()
     {
+        var completedItems = new List<PipelineNodeItem>();
+        var list = new List<PipelineNodeItem>();
         lock (_lock)
         {
-            var list = new List<PipelineNodeItem>();
             foreach (var node in _nodes.Values)
             {
-                list.Add(ComputeItem(node));
+                list.Add(ComputeItem(node, out var completed));
+                if (completed != null) completedItems.Add(completed);
             }
-            return list;
         }
+
+        foreach (var item in completedItems)
+        {
+            OnNodeCompleted?.Invoke(item);
+        }
+        return list;
     }
 
     public IReadOnlyList<PipelineConnectionItem> GetAllConnections()
@@ -438,8 +480,9 @@ public class PipelineEngine
         return false;
     }
 
-    private PipelineNodeItem ComputeItem(NodeState node)
+    private PipelineNodeItem ComputeItem(NodeState node, out PipelineNodeItem? completedEventItem)
     {
+        completedEventItem = null;
         TimeSpan remaining = node.RemainingAtStart;
 
         if (node.Status == PipelineNodeStatus.Running)
@@ -459,22 +502,7 @@ public class PipelineEngine
                 node.Status = PipelineNodeStatus.Completed;
                 node.StartTicks = 0;
 
-                OnNodeCompleted?.Invoke(new PipelineNodeItem(
-                    Id: node.Id,
-                    Title: node.Title,
-                    TargetDuration: node.TargetDuration,
-                    RemainingDuration: TimeSpan.Zero,
-                    ProgressPercentage: 100.0,
-                    Status: PipelineNodeStatus.Completed,
-                    PositionX: node.PositionX,
-                    PositionY: node.PositionY,
-                    TargetNodeIds: node.TargetNodeIds.ToList(),
-                    ParentNodeIds: node.ParentNodeIds.ToList(),
-                    ExecutablePath: node.ExecutablePath,
-                    ExecutableArgs: node.ExecutableArgs,
-                    SoundName: node.SoundName
-                ));
-
+                completedEventItem = SnapshotNode(node, TimeSpan.Zero, 100.0);
                 EvaluateBranchingAndTriggerDownstream(node);
             }
         }
@@ -486,6 +514,11 @@ public class PipelineEngine
             progress = Math.Clamp((elapsedMs / node.TargetDuration.TotalMilliseconds) * 100.0, 0.0, 100.0);
         }
 
+        return SnapshotNode(node, remaining, progress);
+    }
+
+    private static PipelineNodeItem SnapshotNode(NodeState node, TimeSpan remaining, double progress)
+    {
         return new PipelineNodeItem(
             Id: node.Id,
             Title: node.Title,

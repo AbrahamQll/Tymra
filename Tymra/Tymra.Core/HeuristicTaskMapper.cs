@@ -11,7 +11,7 @@ public static class HeuristicTaskMapper
 {
     public static TaskMappingResult Map(ActiveWindowInfo windowInfo)
     {
-        if (windowInfo == null || string.IsNullOrWhiteSpace(windowInfo.WindowTitle))
+        if (windowInfo == null || string.IsNullOrWhiteSpace(windowInfo.WindowTitle) || string.IsNullOrWhiteSpace(windowInfo.ProcessName))
         {
             return new TaskMappingResult("Idle", "Unknown Activity");
         }

@@ -60,7 +60,8 @@ namespace Tymra.UI
             }
         }
 
-        public Visibility ProgressRingVisibility => (IsRunning || ProgressPercentage > 0.5) ? Visibility.Visible : Visibility.Collapsed;
+        public Visibility ProgressRingVisibility => (IsRunning || ProgressPercentage > 0) ? Visibility.Visible : Visibility.Collapsed;
+        public DateTime StatusHintUntilUtc { get; set; } = DateTime.MinValue;
 
         private string _playPauseGlyph = "\uE768";
         public string PlayPauseGlyph
@@ -110,8 +111,8 @@ namespace Tymra.UI
         }
 
         public Visibility RingingDisplayVisibility => IsExpired ? Visibility.Visible : Visibility.Collapsed;
-        public Visibility RunningDisplayVisibility => (IsRunning && !IsExpired) ? Visibility.Visible : Visibility.Collapsed;
-        public Visibility StepperVisibility => (!IsRunning && !IsExpired) ? Visibility.Visible : Visibility.Collapsed;
+        public Visibility RunningDisplayVisibility => ((IsRunning || ProgressPercentage > 0) && !IsExpired) ? Visibility.Visible : Visibility.Collapsed;
+        public Visibility StepperVisibility => (!IsRunning && !IsExpired && ProgressPercentage <= 0) ? Visibility.Visible : Visibility.Collapsed;
         public Visibility DismissButtonVisibility => IsExpired ? Visibility.Visible : Visibility.Collapsed;
 
         // Multi-Layer Automotive LED Neon Underglow Brushes
@@ -160,39 +161,53 @@ namespace Tymra.UI
     {
         private readonly DispatcherTimer _renderTimer;
         private readonly ObservableCollection<TimerCardViewModel> _cardViewModels = new();
-        private readonly HashSet<Guid> _activeRingingTimers = new();
+        private bool _isSyncing;
+
+        private static readonly SolidColorBrush RingingBrush = new(Windows.UI.Color.FromArgb(255, 255, 51, 75));
+        private static readonly SolidColorBrush RingingGlowBgBrush = new(Windows.UI.Color.FromArgb(35, 255, 30, 60));
+        private static readonly SolidColorBrush RingingDialGlowBrush = new(Windows.UI.Color.FromArgb(50, 255, 30, 60));
+
+        private static readonly SolidColorBrush RunningTextBrush = new(Windows.UI.Color.FromArgb(255, 0, 200, 255));
+        private static readonly SolidColorBrush RunningBorderBrush = new(Windows.UI.Color.FromArgb(255, 0, 180, 255));
+        private static readonly SolidColorBrush RunningGlowBgBrush = new(Windows.UI.Color.FromArgb(30, 0, 180, 255));
+        private static readonly SolidColorBrush RunningDialGlowBrush = new(Windows.UI.Color.FromArgb(45, 0, 180, 255));
+
+        private static readonly SolidColorBrush PausedBrush = new(Windows.UI.Color.FromArgb(255, 255, 185, 0));
+        private static readonly SolidColorBrush PausedGlowBgBrush = new(Windows.UI.Color.FromArgb(25, 255, 185, 0));
+        private static readonly SolidColorBrush PausedDialGlowBrush = new(Windows.UI.Color.FromArgb(35, 255, 185, 0));
+
+        private static readonly SolidColorBrush ReadyTextBrush = new(Windows.UI.Color.FromArgb(255, 130, 140, 155));
+        private static readonly SolidColorBrush ReadyBorderBrush = new(Windows.UI.Color.FromArgb(140, 110, 120, 135));
+        private static readonly SolidColorBrush ReadyGlowBgBrush = new(Windows.UI.Color.FromArgb(18, 128, 128, 128));
+        private static readonly SolidColorBrush TransparentBrush = new(Windows.UI.Color.FromArgb(0, 0, 0, 0));
 
         public TimerPage()
         {
             this.InitializeComponent();
+            this.NavigationCacheMode = NavigationCacheMode.Required;
 
             TimersGridView.ItemsSource = _cardViewModels;
 
-            _renderTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(30) };
+            _renderTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
             _renderTimer.Tick += RenderTimer_Tick;
+        }
 
-            StickyAlarmService.OnAlarmDismissed += () =>
+        private void HandleItemDismissed(string type, Guid id)
+        {
+            if (type == "timer")
             {
                 DispatcherQueue.TryEnqueue(() =>
                 {
-                    foreach (var vm in _cardViewModels)
-                    {
-                        if (vm.IsExpired)
-                        {
-                            var engine = MainWindow.Current?.CountdownEngine;
-                            engine?.DismissExpired(vm.Id);
-                            vm.IsExpired = false;
-                            PersistTimerToDb(vm.Id);
-                        }
-                    }
-                    _activeRingingTimers.Clear();
+                    var vm = FindVm(id);
+                    if (vm != null) vm.IsExpired = false;
                 });
-            };
+            }
         }
 
         protected override void OnNavigatedTo(NavigationEventArgs e)
         {
             base.OnNavigatedTo(e);
+            StickyAlarmService.OnItemDismissed += HandleItemDismissed;
             RestoreAndSyncTimersFromDb();
             _renderTimer.Start();
         }
@@ -200,6 +215,7 @@ namespace Tymra.UI
         protected override void OnNavigatedFrom(NavigationEventArgs e)
         {
             base.OnNavigatedFrom(e);
+            StickyAlarmService.OnItemDismissed -= HandleItemDismissed;
             _renderTimer.Stop();
         }
 
@@ -229,37 +245,49 @@ namespace Tymra.UI
             if (engine == null) return;
 
             var timers = engine.GetAllTimers();
-            if (timers.Count == 0)
+            var settings = MainWindow.Current?.SettingsRepository;
+            string isInitialized = settings?.GetSetting("Timers_Initialized", "false") ?? "false";
+
+            if (timers.Count == 0 && isInitialized == "false")
             {
                 Guid id = engine.CreateTimer("Timer 1", TimeSpan.FromMinutes(5));
                 PersistTimerToDb(id);
+                settings?.SetSetting("Timers_Initialized", "true");
                 timers = engine.GetAllTimers();
             }
 
             var availableSounds = SoundManager.GetAvailableSounds();
 
-            _cardViewModels.Clear();
-            foreach (var t in timers)
+            _isSyncing = true;
+            try
             {
-                var vm = new TimerCardViewModel
+                _cardViewModels.Clear();
+                foreach (var t in timers)
                 {
-                    Id = t.Id,
-                    Title = t.Title,
-                    ProgressPercentage = t.ProgressPercentage,
-                    IsExpired = t.IsExpired,
-                    IsRunning = t.IsRunning,
-                    SelectedSound = t.SoundName,
-                    Days = t.InitialDuration.Days,
-                    Hours = t.InitialDuration.Hours,
-                    Minutes = t.InitialDuration.Minutes,
-                    Seconds = t.InitialDuration.Seconds,
-                    PlayPauseGlyph = t.IsRunning ? "\uE769" : "\uE768",
-                    AvailableSounds = availableSounds
-                };
+                    var vm = new TimerCardViewModel
+                    {
+                        Id = t.Id,
+                        Title = t.Title,
+                        ProgressPercentage = t.ProgressPercentage,
+                        IsExpired = t.IsExpired,
+                        IsRunning = t.IsRunning,
+                        SelectedSound = t.SoundName,
+                        Days = t.InitialDuration.Days,
+                        Hours = t.InitialDuration.Hours,
+                        Minutes = t.InitialDuration.Minutes,
+                        Seconds = t.InitialDuration.Seconds,
+                        PlayPauseGlyph = t.IsRunning ? "\uE769" : "\uE768",
+                        AvailableSounds = availableSounds
+                    };
 
-                vm.NotifyDigitChanges();
-                UpdateVmTimeAndStatus(vm, t);
-                _cardViewModels.Add(vm);
+                    vm.NotifyDigitChanges();
+                    UpdateVmTimeAndStatus(vm, t);
+                    _cardViewModels.Add(vm);
+                }
+            }
+            finally
+            {
+                _isSyncing = false;
             }
         }
 
@@ -287,25 +315,16 @@ namespace Tymra.UI
                 var item = engine.GetTimer(vm.Id);
                 if (item != null)
                 {
+                    if (DateTime.UtcNow < vm.StatusHintUntilUtc && !item.IsRunning && !item.IsExpired) continue;
+
+                    bool stateChanged = vm.IsRunning != item.IsRunning || vm.IsExpired != item.IsExpired || Math.Abs(vm.ProgressPercentage - item.ProgressPercentage) > 0.001;
+                    if (!stateChanged && !item.IsRunning && !item.IsExpired) continue;
+
                     vm.ProgressPercentage = item.ProgressPercentage;
                     vm.IsRunning = item.IsRunning;
                     vm.IsExpired = item.IsExpired;
                     vm.PlayPauseGlyph = item.IsRunning ? "\uE769" : "\uE768";
                     UpdateVmTimeAndStatus(vm, item);
-
-                    if (item.IsExpired)
-                    {
-                        if (!_activeRingingTimers.Contains(item.Id))
-                        {
-                            _activeRingingTimers.Add(item.Id);
-                            StickyAlarmService.ShowStickyAlarmToast(item.Title, "Timer Finished!", item.SoundName);
-                            PersistTimerToDb(item.Id);
-                        }
-                    }
-                    else
-                    {
-                        _activeRingingTimers.Remove(item.Id);
-                    }
                 }
             }
         }
@@ -319,39 +338,35 @@ namespace Tymra.UI
 
             if (item.IsExpired)
             {
-                // Pulsing Crimson Red Neon Chassis Underglow
                 vm.StatusLabel = "RINGING!";
-                vm.StatusBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 255, 51, 75));
-                vm.CardBorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 255, 51, 75));
-                vm.NeonGlowBackgroundBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(35, 255, 30, 60));
-                vm.NeonDialGlowBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(50, 255, 30, 60));
+                vm.StatusBrush = RingingBrush;
+                vm.CardBorderBrush = RingingBrush;
+                vm.NeonGlowBackgroundBrush = RingingGlowBgBrush;
+                vm.NeonDialGlowBrush = RingingDialGlowBrush;
             }
             else if (item.IsRunning)
             {
-                // Electric Cyber Cyan Neon Chassis Underglow
                 vm.StatusLabel = "Running";
-                vm.StatusBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0, 200, 255));
-                vm.CardBorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0, 180, 255));
-                vm.NeonGlowBackgroundBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(30, 0, 180, 255));
-                vm.NeonDialGlowBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(45, 0, 180, 255));
+                vm.StatusBrush = RunningTextBrush;
+                vm.CardBorderBrush = RunningBorderBrush;
+                vm.NeonGlowBackgroundBrush = RunningGlowBgBrush;
+                vm.NeonDialGlowBrush = RunningDialGlowBrush;
             }
             else if (item.ProgressPercentage > 0)
             {
-                // Solar Amber / Gold Suspended Neon Chassis Underglow
                 vm.StatusLabel = "Paused";
-                vm.StatusBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 255, 185, 0));
-                vm.CardBorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 255, 185, 0));
-                vm.NeonGlowBackgroundBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(25, 255, 185, 0));
-                vm.NeonDialGlowBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(35, 255, 185, 0));
+                vm.StatusBrush = PausedBrush;
+                vm.CardBorderBrush = PausedBrush;
+                vm.NeonGlowBackgroundBrush = PausedGlowBgBrush;
+                vm.NeonDialGlowBrush = PausedDialGlowBrush;
             }
             else
             {
-                // Deep Stealth Graphite Metallic Underglow
                 vm.StatusLabel = "Ready";
-                vm.StatusBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 150, 160, 175));
-                vm.CardBorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 55, 65, 80));
-                vm.NeonGlowBackgroundBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(12, 255, 255, 255));
-                vm.NeonDialGlowBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(0, 0, 0, 0));
+                vm.StatusBrush = ReadyTextBrush;
+                vm.CardBorderBrush = ReadyBorderBrush;
+                vm.NeonGlowBackgroundBrush = ReadyGlowBgBrush;
+                vm.NeonDialGlowBrush = TransparentBrush;
             }
         }
 
@@ -383,10 +398,17 @@ namespace Tymra.UI
                 var vm = FindVm(id);
                 if (vm == null || vm.IsRunning || vm.IsExpired) return;
 
-                vm.Days = Math.Clamp(vm.Days + dD, 0, 999);
-                vm.Hours = (vm.Hours + dH + 24) % 24;
-                vm.Minutes = (vm.Minutes + dM + 60) % 60;
-                vm.Seconds = (vm.Seconds + dS + 60) % 60;
+                TimeSpan current = TimeSpan.FromDays(vm.Days) + TimeSpan.FromHours(vm.Hours) + TimeSpan.FromMinutes(vm.Minutes) + TimeSpan.FromSeconds(vm.Seconds);
+                TimeSpan delta = TimeSpan.FromDays(dD) + TimeSpan.FromHours(dH) + TimeSpan.FromMinutes(dM) + TimeSpan.FromSeconds(dS);
+                TimeSpan newTotal = current + delta;
+
+                if (newTotal < TimeSpan.Zero) newTotal = TimeSpan.Zero;
+                if (newTotal > TimeSpan.FromDays(999)) newTotal = TimeSpan.FromDays(999);
+
+                vm.Days = (int)newTotal.TotalDays;
+                vm.Hours = newTotal.Hours;
+                vm.Minutes = newTotal.Minutes;
+                vm.Seconds = newTotal.Seconds;
 
                 CommitDuration(vm);
             }
@@ -402,18 +424,9 @@ namespace Tymra.UI
         {
             if (sender is FrameworkElement fe && fe.Tag is Guid id)
             {
-                var vm = FindVm(id);
-                if (vm == null || vm.IsRunning || vm.IsExpired) return;
-
                 int delta = e.GetCurrentPoint(fe).Properties.MouseWheelDelta;
                 int step = delta > 0 ? 1 : -1;
-
-                vm.Days = Math.Clamp(vm.Days + (dD * step), 0, 999);
-                vm.Hours = (vm.Hours + (dH * step) + 24) % 24;
-                vm.Minutes = (vm.Minutes + (dM * step) + 60) % 60;
-                vm.Seconds = (vm.Seconds + (dS * step) + 60) % 60;
-
-                CommitDuration(vm);
+                AdjustTime(sender, dD * step, dH * step, dM * step, dS * step);
                 e.Handled = true;
             }
         }
@@ -432,6 +445,7 @@ namespace Tymra.UI
             {
                 vm.Days = Math.Clamp(vm.Days, 0, 999);
                 CommitDuration(vm);
+                CloseParentFlyout(btn);
             }
         }
 
@@ -441,6 +455,7 @@ namespace Tymra.UI
             {
                 vm.Hours = Math.Clamp(vm.Hours, 0, 23);
                 CommitDuration(vm);
+                CloseParentFlyout(btn);
             }
         }
 
@@ -450,6 +465,7 @@ namespace Tymra.UI
             {
                 vm.Minutes = Math.Clamp(vm.Minutes, 0, 59);
                 CommitDuration(vm);
+                CloseParentFlyout(btn);
             }
         }
 
@@ -459,6 +475,7 @@ namespace Tymra.UI
             {
                 vm.Seconds = Math.Clamp(vm.Seconds, 0, 59);
                 CommitDuration(vm);
+                CloseParentFlyout(btn);
             }
         }
 
@@ -466,7 +483,32 @@ namespace Tymra.UI
         {
             if (e.Key == Windows.System.VirtualKey.Enter && sender is TextBox tb && tb.DataContext is TimerCardViewModel vm)
             {
+                // Read tb.Text directly because TwoWay binding hasn't committed yet on KeyDown.
+                if (int.TryParse(tb.Text?.Trim(), out int parsed))
+                {
+                    switch (tb.Tag?.ToString())
+                    {
+                        case "Days": vm.Days = Math.Clamp(parsed, 0, 999); break;
+                        case "Hours": vm.Hours = Math.Clamp(parsed, 0, 23); break;
+                        case "Minutes": vm.Minutes = Math.Clamp(parsed, 0, 59); break;
+                        case "Seconds": vm.Seconds = Math.Clamp(parsed, 0, 59); break;
+                    }
+                }
                 CommitDuration(vm);
+                CloseParentFlyout(tb);
+            }
+        }
+
+        private static void CloseParentFlyout(FrameworkElement element)
+        {
+            DependencyObject current = element;
+            while (current != null && current is not FlyoutPresenter)
+            {
+                current = VisualTreeHelper.GetParent(current);
+            }
+            if (current is FlyoutPresenter presenter && presenter.Parent is Popup popup)
+            {
+                popup.IsOpen = false;
             }
         }
 
@@ -485,24 +527,24 @@ namespace Tymra.UI
             }
         }
 
-        private void QuickAdd(object sender, int d, int h, int m, int s)
-        {
-            if (sender is Button btn && btn.Tag is Guid id && FindVm(id) is TimerCardViewModel vm)
-            {
-                if (vm.IsRunning || vm.IsExpired) return;
-                vm.Days = Math.Clamp(vm.Days + d, 0, 999);
-                vm.Hours = (vm.Hours + h + 24) % 24;
-                vm.Minutes = (vm.Minutes + m + 60) % 60;
-                vm.Seconds = (vm.Seconds + s + 60) % 60;
-                CommitDuration(vm);
-            }
-        }
+        private void QuickAdd(object sender, int d, int h, int m, int s) => AdjustTime(sender, d, h, m, s);
 
         private void TitleTextBox_LostFocus(object sender, RoutedEventArgs e)
         {
             if (sender is TextBox tb && tb.Tag is Guid id)
             {
                 var engine = MainWindow.Current?.CountdownEngine;
+                var vm = FindVm(id);
+                if (string.IsNullOrWhiteSpace(tb.Text))
+                {
+                    var current = engine?.GetTimer(id);
+                    if (vm != null && current != null)
+                    {
+                        vm.Title = current.Title;
+                        tb.Text = current.Title;
+                    }
+                    return;
+                }
                 engine?.SetTitle(id, tb.Text);
                 PersistTimerToDb(id);
             }
@@ -544,6 +586,16 @@ namespace Tymra.UI
 
                 if (!item.IsRunning)
                 {
+                    if (item.RemainingDuration <= TimeSpan.Zero && !item.IsExpired)
+                    {
+                        var zeroVm = FindVm(id);
+                        if (zeroVm != null)
+                        {
+                            zeroVm.StatusLabel = "Set > 0s";
+                            zeroVm.StatusHintUntilUtc = DateTime.UtcNow.AddSeconds(2);
+                        }
+                        return;
+                    }
                     engine.StartTimer(id);
                 }
                 else
@@ -560,17 +612,29 @@ namespace Tymra.UI
             if (sender is Button btn && btn.Tag is Guid id)
             {
                 var engine = MainWindow.Current?.CountdownEngine;
-                engine?.ResetTimer(id);
-                _activeRingingTimers.Remove(id);
+                var item = engine?.GetTimer(id);
+                if (engine == null || item == null) return;
 
-                if (_activeRingingTimers.Count == 0)
+                if (item.IsExpired)
                 {
-                    StickyAlarmService.StopAudio();
+                    StickyAlarmService.DismissItem(id, "timer");
+                }
+                else
+                {
+                    engine.ResetTimer(id);
+                    PersistTimerToDb(id);
                 }
 
-                PersistTimerToDb(id);
+                var updated = engine.GetTimer(id);
                 var vm = FindVm(id);
-                if (vm != null) vm.IsExpired = false;
+                if (vm != null && updated != null)
+                {
+                    vm.IsExpired = false;
+                    vm.IsRunning = false;
+                    vm.ProgressPercentage = updated.ProgressPercentage;
+                    vm.PlayPauseGlyph = "\uE768";
+                    UpdateVmTimeAndStatus(vm, updated);
+                }
             }
         }
 
@@ -578,24 +642,7 @@ namespace Tymra.UI
         {
             if (sender is Button btn && btn.Tag is Guid id)
             {
-                var engine = MainWindow.Current?.CountdownEngine;
-                engine?.DismissExpired(id);
-                _activeRingingTimers.Remove(id);
-
-                if (_activeRingingTimers.Count == 0)
-                {
-                    StickyAlarmService.StopAudio();
-                }
-                else
-                {
-                    var nextId = _activeRingingTimers.GetEnumerator();
-                    if (nextId.MoveNext() && engine?.GetTimer(nextId.Current) is CountdownTimerItem nextItem)
-                    {
-                        StickyAlarmService.PlayLoopingAudio(nextItem.SoundName);
-                    }
-                }
-
-                PersistTimerToDb(id);
+                StickyAlarmService.DismissItem(id, "timer");
                 var vm = FindVm(id);
                 if (vm != null) vm.IsExpired = false;
             }
@@ -603,9 +650,12 @@ namespace Tymra.UI
 
         private void SoundComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
+            if (_isSyncing) return;
             if (sender is ComboBox cb && cb.Tag is Guid id && cb.SelectedItem is string soundName)
             {
                 var engine = MainWindow.Current?.CountdownEngine;
+                var current = engine?.GetTimer(id);
+                if (current != null && string.Equals(current.SoundName, soundName, StringComparison.Ordinal)) return;
                 engine?.SetTimerSound(id, soundName);
                 PersistTimerToDb(id);
             }
@@ -617,14 +667,10 @@ namespace Tymra.UI
             {
                 var engine = MainWindow.Current?.CountdownEngine;
                 var repo = MainWindow.Current?.TimerRepository;
+
+                StickyAlarmService.DismissItem(id, "timer");
                 engine?.DeleteTimer(id);
                 repo?.DeleteTimer(id);
-                _activeRingingTimers.Remove(id);
-
-                if (_activeRingingTimers.Count == 0)
-                {
-                    StickyAlarmService.StopAudio();
-                }
 
                 var vm = FindVm(id);
                 if (vm != null) _cardViewModels.Remove(vm);

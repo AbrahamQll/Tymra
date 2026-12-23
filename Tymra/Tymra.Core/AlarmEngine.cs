@@ -59,14 +59,14 @@ public class AlarmEngine
     private readonly Dictionary<Guid, InternalAlarm> _alarms = new();
     private readonly object _lock = new();
 
-    public Guid CreateAlarm(string title, TimeOnly timeOfDay, AlarmDays days, string soundName = "Alert_01", int snoozeMinutes = 10, DateTime? referenceTime = null, Guid? customId = null)
+    public Guid CreateAlarm(string title, TimeOnly timeOfDay, AlarmDays days, string soundName = "Alert_01", int snoozeMinutes = 10, DateTime? referenceTime = null, Guid? customId = null, DateTime? explicitNextOccurrence = null)
     {
         lock (_lock)
         {
             var id = customId ?? Guid.NewGuid();
             var alarm = new InternalAlarm(id, title, timeOfDay, days, soundName, snoozeMinutes);
             DateTime refTime = referenceTime ?? DateTime.Now;
-            alarm.NextOccurrence = CalculateNextOccurrence(timeOfDay, days, refTime);
+            alarm.NextOccurrence = explicitNextOccurrence ?? CalculateNextOccurrence(timeOfDay, days, refTime);
 
             _alarms[alarm.Id] = alarm;
             return alarm.Id;
@@ -77,11 +77,17 @@ public class AlarmEngine
     {
         lock (_lock)
         {
+            DateTime? nextOcc = null;
+            if (item.IsEnabled)
+            {
+                nextOcc = item.NextOccurrence ?? CalculateNextOccurrence(item.TimeOfDay, item.Days, DateTime.Now);
+            }
+
             var alarm = new InternalAlarm(item.Id, item.Title, item.TimeOfDay, item.Days, item.SoundName, item.SnoozeMinutes)
             {
                 IsEnabled = item.IsEnabled,
                 IsRinging = false,
-                NextOccurrence = item.IsEnabled ? CalculateNextOccurrence(item.TimeOfDay, item.Days, DateTime.Now) : null
+                NextOccurrence = nextOcc
             };
 
             _alarms[alarm.Id] = alarm;
@@ -99,6 +105,7 @@ public class AlarmEngine
             alarm.Days = days;
             alarm.SoundName = string.IsNullOrWhiteSpace(soundName) ? "Alert_01" : soundName;
             alarm.SnoozeMinutes = snoozeMinutes <= 0 ? 10 : snoozeMinutes;
+            alarm.IsRinging = false;
 
             if (alarm.IsEnabled)
             {
@@ -143,7 +150,9 @@ public class AlarmEngine
             if (!_alarms.TryGetValue(id, out var alarm)) return;
 
             alarm.IsRinging = false;
-            int minutes = overrideSnoozeMinutes ?? alarm.SnoozeMinutes;
+            int minutes = (overrideSnoozeMinutes.HasValue && overrideSnoozeMinutes.Value > 0)
+                ? overrideSnoozeMinutes.Value
+                : alarm.SnoozeMinutes;
             DateTime refTime = referenceTime ?? DateTime.Now;
             alarm.NextOccurrence = refTime.AddMinutes(minutes);
         }
@@ -178,7 +187,7 @@ public class AlarmEngine
 
             foreach (var alarm in _alarms.Values)
             {
-                if (!alarm.IsEnabled || alarm.NextOccurrence == null) continue;
+                if (!alarm.IsEnabled || alarm.NextOccurrence == null || alarm.IsRinging) continue;
 
                 if (currentLocalTime >= alarm.NextOccurrence.Value)
                 {
@@ -220,12 +229,13 @@ public class AlarmEngine
 
         if (days == AlarmDays.None)
         {
-            return candidateTime > referenceTime ? candidateTime : candidateTime.AddDays(1);
+            DateTime raw = candidateTime > referenceTime ? candidateTime : candidateTime.AddDays(1);
+            return ResolveValidLocalTime(raw, referenceTime.Kind);
         }
 
         for (int dayOffset = 0; dayOffset < 8; dayOffset++)
         {
-            DateTime checkTime = candidateTime.AddDays(dayOffset);
+            DateTime checkTime = ResolveValidLocalTime(candidateTime.AddDays(dayOffset), referenceTime.Kind);
             if (checkTime <= referenceTime) continue;
 
             AlarmDays dayFlag = GetFlagForDayOfWeek(checkTime.DayOfWeek);
@@ -235,7 +245,31 @@ public class AlarmEngine
             }
         }
 
-        return candidateTime.AddDays(1);
+        return ResolveValidLocalTime(candidateTime.AddDays(1), referenceTime.Kind);
+    }
+
+    public static DateTime ResolveValidLocalTime(DateTime candidate, DateTimeKind kind = DateTimeKind.Local)
+    {
+        if (kind == DateTimeKind.Utc) return candidate;
+
+        var localTz = TimeZoneInfo.Local;
+        DateTime unspecified = DateTime.SpecifyKind(candidate, DateTimeKind.Unspecified);
+        if (!localTz.IsInvalidTime(unspecified))
+        {
+            return candidate;
+        }
+
+        // Advance past DST spring-forward gap in 1-minute increments (gaps are typically 30-60 mins).
+        for (int m = 1; m <= 180; m++)
+        {
+            DateTime shifted = unspecified.AddMinutes(m);
+            if (!localTz.IsInvalidTime(shifted))
+            {
+                return DateTime.SpecifyKind(shifted, kind);
+            }
+        }
+
+        return DateTime.SpecifyKind(unspecified.AddHours(1), kind);
     }
 
     public static string FormatTimeUntil(DateTime? nextOccurrence, DateTime referenceTime)
@@ -257,6 +291,12 @@ public class AlarmEngine
             int hours = (int)delta.TotalHours;
             int mins = delta.Minutes;
             return $"Rings in {hours} hr{(hours > 1 ? "s" : "")} {mins} min{(mins > 1 ? "s" : "")}";
+        }
+
+        if (delta.TotalSeconds < 60)
+        {
+            int secs = Math.Max(1, (int)Math.Ceiling(delta.TotalSeconds));
+            return $"Rings in {secs} sec";
         }
 
         int totalMins = Math.Max(1, (int)delta.TotalMinutes);

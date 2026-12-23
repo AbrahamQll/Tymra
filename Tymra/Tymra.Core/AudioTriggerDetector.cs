@@ -38,24 +38,22 @@ public class AudioTriggerDetector
 
     public bool ProcessSamplePeak(float peakLevel, long currentTicks = 0)
     {
+        Action? handler = null;
         lock (_lock)
         {
             if (!IsListening) return false;
-
             if (peakLevel >= PeakThreshold)
             {
                 long now = currentTicks > 0 ? currentTicks : MonotonicClock.GetTimestampTicks();
                 long elapsedTicks = now - _lastTriggerTicks;
-
                 if (_lastTriggerTicks == 0 || elapsedTicks >= _cooldownTicks)
                 {
                     _lastTriggerTicks = now;
-                    OnPeakTriggered?.Invoke();
-                    return true;
+                    handler = OnPeakTriggered;
                 }
             }
-
-            return false;
         }
+        handler?.Invoke();
+        return handler != null;
     }
 }

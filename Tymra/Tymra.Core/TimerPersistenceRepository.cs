@@ -23,15 +23,14 @@ public class TimerPersistenceRepository
         var builder = new SqliteConnectionStringBuilder
         {
             DataSource = dbPath,
-            Mode = SqliteOpenMode.ReadWrite
+            Mode = SqliteOpenMode.ReadWriteCreate
         };
         _connectionString = builder.ConnectionString;
     }
 
     public void SaveTimer(CountdownTimerItem timer, long startTimestampUnix)
     {
-        using var connection = new SqliteConnection(_connectionString);
-        connection.Open();
+        using var connection = DatabaseInitializer.OpenConnection(_connectionString);
 
         using var cmd = connection.CreateCommand();
         cmd.CommandText = """
@@ -59,8 +58,7 @@ public class TimerPersistenceRepository
 
     public void DeleteTimer(Guid id)
     {
-        using var connection = new SqliteConnection(_connectionString);
-        connection.Open();
+        using var connection = DatabaseInitializer.OpenConnection(_connectionString);
 
         using var cmd = connection.CreateCommand();
         cmd.CommandText = "DELETE FROM CountdownTimers WHERE Id = @id;";
@@ -70,8 +68,7 @@ public class TimerPersistenceRepository
 
     public List<PersistedTimerItem> LoadAllTimers()
     {
-        using var connection = new SqliteConnection(_connectionString);
-        connection.Open();
+        using var connection = DatabaseInitializer.OpenConnection(_connectionString);
 
         var timers = new List<PersistedTimerItem>();
 
@@ -82,12 +79,12 @@ public class TimerPersistenceRepository
         while (reader.Read())
         {
             Guid id = Guid.Parse(reader.GetString(0));
-            string title = reader.GetString(1);
+            string title = reader.IsDBNull(1) ? "Timer" : reader.GetString(1);
             double initSec = reader.GetDouble(2);
             double remSec = reader.GetDouble(3);
             long startUnix = reader.GetInt64(4);
             bool isRunning = reader.GetInt32(5) == 1;
-            string sound = reader.GetString(6);
+            string sound = reader.IsDBNull(6) ? "Alert_01" : reader.GetString(6);
 
             timers.Add(new PersistedTimerItem(
                 Id: id,

@@ -68,7 +68,7 @@ public static class WorkweekIntelligence
             return new WorkdayEvaluation(WorkOverlapZone.GreenCoreWork, "Core Business Hours", "#107C41", true, false, false, null);
         }
 
-        if ((hour >= 7 && hour < 9) || (hour >= 17 && hour < 21))
+        if ((hour >= 7 && hour < 9) || (hour >= 17 && hour < 22))
         {
             return new WorkdayEvaluation(WorkOverlapZone.YellowShoulder, "Shoulder / Flexible Hours", "#FFB900", true, false, false, null);
         }
@@ -110,13 +110,14 @@ public static class WorkweekIntelligence
 
     public static string? GetPublicHoliday(DateTime date, string countryCode)
     {
+        string country = (countryCode ?? "US").Trim().ToUpperInvariant();
         int month = date.Month;
         int day = date.Day;
 
         // Global / Fixed New Year
         if (month == 1 && day == 1) return "New Year's Day";
 
-        switch (countryCode)
+        switch (country)
         {
             case "US":
                 if (month == 7 && day == 4) return "Independence Day";
@@ -160,13 +161,22 @@ public static class WorkweekIntelligence
                 if (month == 5 && day >= 1 && day <= 3) return "Labor Day Holiday";
                 break;
 
-            case "AE" or "SA":
+            case "SA":
                 if (month == 9 && day == 23) return "Saudi National Day";
+                break;
+
+            case "AE":
                 if (month == 12 && day == 2) return "UAE National Day";
                 if (month == 11 && day == 30) return "Commemoration Day";
                 break;
 
-            case "DE" or "FR" or "IT" or "ES":
+            case "FR":
+                if (month == 5 && day == 1) return "International Labor Day";
+                if (month == 7 && day == 14) return "Bastille Day";
+                if (month == 12 && day == 25) return "Christmas Day";
+                break;
+
+            case "DE" or "IT" or "ES":
                 if (month == 5 && day == 1) return "International Labor Day";
                 if (month == 12 && day == 25) return "Christmas Day";
                 if (month == 12 && day == 26) return "Saint Stephen's Day";

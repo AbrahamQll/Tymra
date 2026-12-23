@@ -64,7 +64,9 @@ public record WorkTimeEntry(
             if (EndTimestampUnix.HasValue)
             {
                 var end = DateTimeOffset.FromUnixTimeSeconds(EndTimestampUnix.Value).ToLocalTime();
-                return $"{start:HH:mm} - {end:HH:mm}";
+                int dayDiff = (end.Date - start.Date).Days;
+                string suffix = dayDiff > 0 ? $" (+{dayDiff}d)" : "";
+                return $"{start:HH:mm} - {end:HH:mm}{suffix}";
             }
             return $"{start:HH:mm} - Active";
         }

@@ -80,6 +80,10 @@
                     <TextBlock Text="Flexible / Awake" FontSize="10" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
                 </StackPanel>
                 <StackPanel Orientation="Horizontal" Spacing="4">
+                    <Border Width="8" Height="8" CornerRadius="4" Background="#E67800"/>
+                    <TextBlock Text="Holiday" FontSize="10" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                </StackPanel>
+                <StackPanel Orientation="Horizontal" Spacing="4">
                     <Border Width="8" Height="8" CornerRadius="4" Background="#FF334B"/>
                     <TextBlock Text="Sleep Conflict" FontSize="10" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
                 </StackPanel>
@@ -87,29 +91,31 @@
         </Grid>
 
         <!-- 2: 24-Hour Overlap Heatmap Bar (Clickable Matrix Segments) -->
-        <ItemsControl x:Name="MatrixHeatmapControl" Grid.Row="2">
-            <ItemsControl.ItemsPanel>
-                <ItemsPanelTemplate>
-                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Stretch"/>
-                </ItemsPanelTemplate>
-            </ItemsControl.ItemsPanel>
-            <ItemsControl.ItemTemplate>
-                <DataTemplate>
-                    <Button Tag="{Binding HourOffset}" 
-                            Click="MatrixSlot_Click" 
-                            Background="{Binding StatusBrush}" 
-                            Height="24" 
-                            Width="32" 
-                            Margin="1,0" 
-                            Padding="0" 
-                            CornerRadius="4" 
-                            BorderThickness="0"
-                            ToolTipService.ToolTip="{Binding TooltipText}">
-                        <TextBlock Text="{Binding HourLabel}" FontSize="9" FontWeight="Bold" Foreground="White" HorizontalAlignment="Center"/>
-                    </Button>
-                </DataTemplate>
-            </ItemsControl.ItemTemplate>
-        </ItemsControl>
+        <ScrollViewer Grid.Row="2" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
+            <ItemsControl x:Name="MatrixHeatmapControl">
+                <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate>
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Stretch"/>
+                    </ItemsPanelTemplate>
+                </ItemsControl.ItemsPanel>
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                        <Button Tag="{Binding HourOffset}" 
+                                Click="MatrixSlot_Click" 
+                                Background="{Binding StatusBrush}" 
+                                Height="24" 
+                                Width="32" 
+                                Margin="1,0" 
+                                Padding="0" 
+                                CornerRadius="4" 
+                                BorderThickness="0"
+                                ToolTipService.ToolTip="{Binding TooltipText}">
+                            <TextBlock Text="{Binding HourLabel}" FontSize="9" FontWeight="Bold" Foreground="White" HorizontalAlignment="Center"/>
+                        </Button>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+        </ScrollViewer>
 
         <!-- 3: Bidirectional Timeline Scrubber Slider (-24h to +24h) -->
         <StackPanel Grid.Row="3" Spacing="2">

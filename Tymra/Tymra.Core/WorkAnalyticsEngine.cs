@@ -65,7 +65,7 @@ public static class WorkAnalyticsEngine
             long sec = entriesByDay.TryGetValue(slotDate, out long s) ? s : 0;
             TimeSpan duration = TimeSpan.FromSeconds(sec);
 
-            // Intensity Level: 0 (none), 1 (<1h), 2 (<3h), 3 (<6h), 4 (6h+)
+            // Intensity Level: 0 (<=5m), 1 (>5m to <2h), 2 (2h to <5h), 3 (5h to <8h), 4 (8h+)
             int level = 0;
             if (duration.TotalMinutes > 5) level = 1;
             if (duration.TotalHours >= 2.0) level = 2;

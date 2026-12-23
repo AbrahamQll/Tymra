@@ -24,15 +24,14 @@ public class WorldCityPersistenceRepository
         var builder = new SqliteConnectionStringBuilder
         {
             DataSource = dbPath,
-            Mode = SqliteOpenMode.ReadWrite
+            Mode = SqliteOpenMode.ReadWriteCreate
         };
         _connectionString = builder.ConnectionString;
     }
 
     public void SaveCity(Guid id, string cityName, string countryName, string countryCode, string timeZoneId, double latitude, double longitude, int sortOrder = 0)
     {
-        using var connection = new SqliteConnection(_connectionString);
-        connection.Open();
+        using var connection = DatabaseInitializer.OpenConnection(_connectionString);
 
         using var cmd = connection.CreateCommand();
         cmd.CommandText = """
@@ -62,8 +61,7 @@ public class WorldCityPersistenceRepository
 
     public void DeleteCity(Guid id)
     {
-        using var connection = new SqliteConnection(_connectionString);
-        connection.Open();
+        using var connection = DatabaseInitializer.OpenConnection(_connectionString);
 
         using var cmd = connection.CreateCommand();
         cmd.CommandText = "DELETE FROM PinnedWorldCities WHERE Id = @id;";
@@ -74,8 +72,7 @@ public class WorldCityPersistenceRepository
 
     public List<PersistedCityItem> LoadAllCities()
     {
-        using var connection = new SqliteConnection(_connectionString);
-        connection.Open();
+        using var connection = DatabaseInitializer.OpenConnection(_connectionString);
 
         var list = new List<PersistedCityItem>();
 

@@ -46,4 +46,23 @@ public class InvoiceExporterTests
         Assert.Contains("$30.00", html);  // Tax (10% of $300)
         Assert.Contains("$330.00", html); // Grand Total
     }
+
+    [Fact]
+    public void GenerateHtmlInvoice_UsesCustomCurrencySymbol()
+    {
+        var lineItems = new List<TimeEntry>
+        {
+            new TimeEntry(1, "EU Client", "Consulting", 1700000000, 1700003600, 100.0, true)
+        };
+
+        var invoiceData = new InvoiceData(
+            "INV-EU-1", "EU Client", "Berlin", "Dev Studio", "Remote",
+            new DateTime(2026, 8, 1), new DateTime(2026, 8, 15),
+            lineItems, RoundingRule.Exact, 15, 0.0m, CurrencySymbol: "€"
+        );
+
+        string html = InvoiceExporter.GenerateHtmlInvoice(invoiceData);
+        Assert.Contains("€100.00", html);
+        Assert.DoesNotContain("$100.00", html);
+    }
 }

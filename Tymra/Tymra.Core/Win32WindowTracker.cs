@@ -22,6 +22,31 @@ public class Win32WindowTracker
     [DllImport("user32.dll", SetLastError = true)]
     private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
 
+    private ActiveWindowInfo? _lastExternalWindow;
+    private readonly object _lock = new();
+
+    public void SampleForegroundWindow(uint? ignoreProcessId = null)
+    {
+        var current = GetActiveWindow();
+        if (current == null) return;
+        uint selfPid = ignoreProcessId ?? (uint)Environment.ProcessId;
+        if (current.ProcessId != selfPid)
+        {
+            lock (_lock)
+            {
+                _lastExternalWindow = current;
+            }
+        }
+    }
+
+    public ActiveWindowInfo? GetLastExternalWindow()
+    {
+        lock (_lock)
+        {
+            return _lastExternalWindow;
+        }
+    }
+
     public ActiveWindowInfo? GetActiveWindow()
     {
         if (!OperatingSystem.IsWindows())

@@ -86,7 +86,7 @@
                                         <TextBox Grid.Column="1" Text="{Binding Title, Mode=TwoWay}" Tag="{Binding Id}" LostFocus="TitleTextBox_LostFocus" FontWeight="Bold" FontSize="15" BorderThickness="0" Background="Transparent" VerticalAlignment="Center"/>
 
                                         <!-- Delete Button -->
-                                        <Button Grid.Column="2" Tag="{Binding Id}" Click="DeleteNode_Click" Width="28" Height="28" Padding="0" CornerRadius="14" HorizontalContentAlignment="Center" VerticalContentAlignment="Center" ToolTipService.ToolTip="Delete Step Node">
+                                        <Button Grid.Column="2" Tag="{Binding Id}" Click="DeleteNode_Click" Width="28" Height="28" Padding="0" CornerRadius="14" HorizontalContentAlignment="Center" VerticalContentAlignment="Center" AutomationProperties.Name="Delete step node" ToolTipService.ToolTip="Delete Step Node">
                                             <FontIcon Glyph="&#xE74D;" FontSize="11"/>
                                         </Button>
                                     </Grid>
@@ -132,7 +132,7 @@
                                                     <Flyout>
                                                         <StackPanel Spacing="8">
                                                             <TextBlock Text="Set Days (0-999):" FontWeight="SemiBold"/>
-                                                            <TextBox Text="{Binding Days, Mode=TwoWay}" KeyDown="DirectInput_KeyDown" InputScope="Number" Width="100"/>
+                                                            <TextBox Text="{Binding Days, Mode=TwoWay}" Tag="Days" KeyDown="DirectInput_KeyDown" InputScope="Number" Width="100"/>
                                                             <Button Content="Set" Tag="{Binding Id}" Click="DirectSetDays_Click" Style="{StaticResource AccentButtonStyle}"/>
                                                         </StackPanel>
                                                     </Flyout>
@@ -157,7 +157,7 @@
                                                     <Flyout>
                                                         <StackPanel Spacing="8">
                                                             <TextBlock Text="Set Hours (0-23):" FontWeight="SemiBold"/>
-                                                            <TextBox Text="{Binding Hours, Mode=TwoWay}" KeyDown="DirectInput_KeyDown" InputScope="Number" Width="100"/>
+                                                            <TextBox Text="{Binding Hours, Mode=TwoWay}" Tag="Hours" KeyDown="DirectInput_KeyDown" InputScope="Number" Width="100"/>
                                                             <Button Content="Set" Tag="{Binding Id}" Click="DirectSetHours_Click" Style="{StaticResource AccentButtonStyle}"/>
                                                         </StackPanel>
                                                     </Flyout>
@@ -184,7 +184,7 @@
                                                     <Flyout>
                                                         <StackPanel Spacing="8">
                                                             <TextBlock Text="Set Minutes (0-59):" FontWeight="SemiBold"/>
-                                                            <TextBox Text="{Binding Minutes, Mode=TwoWay}" KeyDown="DirectInput_KeyDown" InputScope="Number" Width="100"/>
+                                                            <TextBox Text="{Binding Minutes, Mode=TwoWay}" Tag="Minutes" KeyDown="DirectInput_KeyDown" InputScope="Number" Width="100"/>
                                                             <Button Content="Set" Tag="{Binding Id}" Click="DirectSetMinutes_Click" Style="{StaticResource AccentButtonStyle}"/>
                                                         </StackPanel>
                                                     </Flyout>
@@ -211,7 +211,7 @@
                                                     <Flyout>
                                                         <StackPanel Spacing="8">
                                                             <TextBlock Text="Set Seconds (0-59):" FontWeight="SemiBold"/>
-                                                            <TextBox Text="{Binding Seconds, Mode=TwoWay}" KeyDown="DirectInput_KeyDown" InputScope="Number" Width="100"/>
+                                                            <TextBox Text="{Binding Seconds, Mode=TwoWay}" Tag="Seconds" KeyDown="DirectInput_KeyDown" InputScope="Number" Width="100"/>
                                                             <Button Content="Set" Tag="{Binding Id}" Click="DirectSetSeconds_Click" Style="{StaticResource AccentButtonStyle}"/>
                                                         </StackPanel>
                                                     </Flyout>
@@ -251,7 +251,7 @@
                                 <StackPanel Grid.Row="4" Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center">
 
                                     <!-- Play/Pause -->
-                                    <Button Tag="{Binding Id}" Click="StartPauseNode_Click" Style="{StaticResource AccentButtonStyle}" Width="38" Height="38" Padding="0" CornerRadius="19" HorizontalContentAlignment="Center" VerticalContentAlignment="Center">
+                                    <Button Tag="{Binding Id}" Click="StartPauseNode_Click" Style="{StaticResource AccentButtonStyle}" Width="38" Height="38" Padding="0" CornerRadius="19" HorizontalContentAlignment="Center" VerticalContentAlignment="Center" AutomationProperties.Name="Start or pause step" ToolTipService.ToolTip="Start / Pause">
                                         <FontIcon Glyph="{Binding PlayPauseGlyph}" FontSize="14"/>
                                     </Button>
 
@@ -351,7 +351,9 @@
                 HorizontalContentAlignment="Center" 
                 VerticalContentAlignment="Center"
                 Shadow="{StaticResource FabShadow}"
-                Translation="0,0,16">
+                Translation="0,0,16"
+                AutomationProperties.Name="Add pipeline step"
+                ToolTipService.ToolTip="Add Step Node">
             <FontIcon Glyph="&#xE710;" FontSize="20"/>
         </Button>
     </Grid>

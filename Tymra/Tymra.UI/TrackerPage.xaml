@@ -10,8 +10,17 @@
     <ScrollViewer Padding="20" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
         <StackPanel Spacing="20">
 
+            <TextBlock Text="Time Tracker" FontSize="28" FontWeight="Bold"/>
+
             <!-- 1. Universal Top Live Tracker Bar -->
             <local:ActiveTrackerBar x:Name="TopTrackerBar" HorizontalAlignment="Stretch"/>
+
+            <TextBlock x:Name="EmptyEntriesText"
+                       Text="No time entries logged in the last 90 days. Start a task above to begin tracking."
+                       FontSize="13"
+                       Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                       Visibility="Collapsed"
+                       Margin="4,8"/>
 
             <!-- 2. Chronological Daily Grouped Time Log -->
             <ItemsControl x:Name="DailyGroupsItemsControl">

@@ -149,18 +149,23 @@ public class MultiPeerNtpEngine
             udpClient.Client.ReceiveTimeout = timeoutMs;
 
             DateTime t1 = DateTime.UtcNow;
-            SetNtpTimestamp(ntpData, 40, t1); // Client Transmit Timestamp
+            NtpClient.SetNtpTimestamp(ntpData, 40, t1); // Client Transmit Timestamp
 
             await udpClient.SendAsync(ntpData, ntpData.Length, endPoint);
 
-            var receiveTask = udpClient.ReceiveAsync(cancellationToken);
-            if (await Task.WhenAny(receiveTask.AsTask(), Task.Delay(timeoutMs, cancellationToken)) != receiveTask.AsTask())
+            Task<UdpReceiveResult> receiveTask = udpClient.ReceiveAsync(cancellationToken).AsTask();
+            if (await Task.WhenAny(receiveTask, Task.Delay(timeoutMs, cancellationToken)) != receiveTask)
             {
+                _ = receiveTask.ContinueWith(static t => _ = t.Exception, TaskContinuationOptions.OnlyOnFaulted);
                 return new NtpPeerResult(server, resolvedIp, 0, timeoutMs, NtpPeerStatus.Timeout, $"Timed out after {timeoutMs}ms.");
             }
-
             var result = await receiveTask;
             DateTime t4 = DateTime.UtcNow;
+
+            if (!NtpClient.IpAddressesMatch(result.RemoteEndPoint.Address, targetIp))
+            {
+                return new NtpPeerResult(server, resolvedIp, 0, 0, NtpPeerStatus.OutlierRejected, $"Unexpected source IP '{result.RemoteEndPoint.Address}'.");
+            }
 
             byte[] response = result.Buffer;
             if (response.Length < 48)
@@ -168,8 +173,16 @@ public class MultiPeerNtpEngine
                 return new NtpPeerResult(server, resolvedIp, 0, 0, NtpPeerStatus.Unreachable, "Malformed NTP response packet.");
             }
 
-            DateTime t2 = ParseNtpTimestamp(response, 32); // Server Receive Timestamp
-            DateTime t3 = ParseNtpTimestamp(response, 40); // Server Transmit Timestamp
+            int leapIndicator = (response[0] >> 6) & 0x03;
+            int mode = response[0] & 0x07;
+            int stratum = response[1];
+            if (mode != 4 || leapIndicator == 3 || stratum == 0 || stratum > 15)
+            {
+                return new NtpPeerResult(server, resolvedIp, 0, 0, NtpPeerStatus.OutlierRejected, $"Rejected NTP packet (mode={mode}, LI={leapIndicator}, stratum={stratum}).");
+            }
+
+            DateTime t2 = NtpClient.ParseNtpTimestamp(response, 32); // Server Receive Timestamp
+            DateTime t3 = NtpClient.ParseNtpTimestamp(response, 40); // Server Transmit Timestamp
 
             double t1Ms = (t1 - NtpEpoch).TotalMilliseconds;
             double t2Ms = (t2 - NtpEpoch).TotalMilliseconds;
@@ -181,6 +194,10 @@ public class MultiPeerNtpEngine
 
             return new NtpPeerResult(server, resolvedIp, Math.Round(offsetMs, 2), Math.Round(delayMs, 1), NtpPeerStatus.Online, "OK");
         }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
         catch (SocketException ex)
         {
             return new NtpPeerResult(server, resolvedIp, 0, 0, NtpPeerStatus.Unreachable, ex.Message);
@@ -189,42 +206,5 @@ public class MultiPeerNtpEngine
         {
             return new NtpPeerResult(server, resolvedIp, 0, 0, NtpPeerStatus.Unreachable, ex.Message);
         }
-    }
-
-    private static void SetNtpTimestamp(byte[] buffer, int offset, DateTime target)
-    {
-        ulong totalMilliseconds = (ulong)(target - NtpEpoch).TotalMilliseconds;
-        ulong seconds = totalMilliseconds / 1000;
-        ulong fraction = ((totalMilliseconds % 1000) * 0x100000000L) / 1000;
-
-        for (int i = 3; i >= 0; i--)
-        {
-            buffer[offset + i] = (byte)(seconds & 0xFF);
-            seconds >>= 8;
-        }
-
-        for (int i = 7; i >= 4; i--)
-        {
-            buffer[offset + i] = (byte)(fraction & 0xFF);
-            fraction >>= 8;
-        }
-    }
-
-    private static DateTime ParseNtpTimestamp(byte[] buffer, int offset)
-    {
-        ulong seconds = 0;
-        for (int i = 0; i < 4; i++)
-        {
-            seconds = (seconds << 8) | buffer[offset + i];
-        }
-
-        ulong fraction = 0;
-        for (int i = 4; i < 8; i++)
-        {
-            fraction = (fraction << 8) | buffer[offset + i];
-        }
-
-        ulong ms = (seconds * 1000) + ((fraction * 1000) / 0x100000000L);
-        return NtpEpoch.AddMilliseconds(ms);
     }
 }

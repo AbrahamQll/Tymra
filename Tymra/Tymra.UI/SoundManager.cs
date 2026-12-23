@@ -12,21 +12,18 @@ public static class SoundManager
 
     public static IReadOnlyList<string> GetAvailableSounds()
     {
+        var names = new List<string> { "None (Silent)" };
+
         string soundsDir = Path.Combine(AppContext.BaseDirectory, "Assets", "Sounds");
-        if (!Directory.Exists(soundsDir))
+        if (Directory.Exists(soundsDir))
         {
-            Directory.CreateDirectory(soundsDir);
-            return new List<string> { "Default Chime" };
+            var files = Directory.GetFiles(soundsDir, "*.mp3");
+            foreach (var file in files)
+            {
+                names.Add(Path.GetFileNameWithoutExtension(file));
+            }
         }
 
-        var files = Directory.GetFiles(soundsDir, "*.mp3");
-        var names = new List<string>();
-        foreach (var file in files)
-        {
-            names.Add(Path.GetFileNameWithoutExtension(file));
-        }
-
-        if (names.Count == 0) names.Add("Default Chime");
         return names;
     }
 
@@ -34,8 +31,14 @@ public static class SoundManager
     {
         try
         {
+            string safeName = Path.GetFileName(soundName);
+            if (string.IsNullOrWhiteSpace(safeName) || safeName.StartsWith("None", StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+
             string soundsDir = Path.Combine(AppContext.BaseDirectory, "Assets", "Sounds");
-            string path = Path.Combine(soundsDir, $"{soundName}.mp3");
+            string path = Path.Combine(soundsDir, $"{safeName}.mp3");
 
             if (File.Exists(path))
             {
@@ -47,5 +50,16 @@ public static class SoundManager
         {
             // System audio fallback
         }
+    }
+
+    public static void Dispose()
+    {
+        try
+        {
+            Player.Pause();
+            Player.Source = null;
+            Player.Dispose();
+        }
+        catch { }
     }
 }

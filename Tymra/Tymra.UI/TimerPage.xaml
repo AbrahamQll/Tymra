@@ -67,7 +67,7 @@
                                             <ColumnDefinition Width="Auto"/>
                                         </Grid.ColumnDefinitions>
                                         <TextBox Text="{Binding Title, Mode=TwoWay}" Tag="{Binding Id}" LostFocus="TitleTextBox_LostFocus" FontWeight="Bold" FontSize="16" BorderThickness="0" Background="Transparent" VerticalAlignment="Center"/>
-                                        <Button Grid.Column="1" Tag="{Binding Id}" Click="DeleteTimer_Click" Width="30" Height="30" Padding="0" CornerRadius="15" HorizontalContentAlignment="Center" VerticalContentAlignment="Center">
+                                        <Button Grid.Column="1" Tag="{Binding Id}" Click="DeleteTimer_Click" Width="30" Height="30" Padding="0" CornerRadius="15" HorizontalContentAlignment="Center" VerticalContentAlignment="Center" AutomationProperties.Name="Delete timer" ToolTipService.ToolTip="Delete timer">
                                             <FontIcon Glyph="&#xE74D;" FontSize="11"/>
                                         </Button>
                                     </Grid>
@@ -124,7 +124,7 @@
                                                         <Flyout>
                                                             <StackPanel Spacing="8">
                                                                 <TextBlock Text="Set Days (0-999):" FontWeight="SemiBold"/>
-                                                                <TextBox Text="{Binding Days, Mode=TwoWay}" KeyDown="DirectInput_KeyDown" InputScope="Number" Width="100"/>
+                                                                <TextBox Text="{Binding Days, Mode=TwoWay}" Tag="Days" KeyDown="DirectInput_KeyDown" InputScope="Number" Width="100"/>
                                                                 <Button Content="Set" Tag="{Binding Id}" Click="DirectSetDays_Click" Style="{StaticResource AccentButtonStyle}"/>
                                                             </StackPanel>
                                                         </Flyout>
@@ -149,7 +149,7 @@
                                                         <Flyout>
                                                             <StackPanel Spacing="8">
                                                                 <TextBlock Text="Set Hours (0-23):" FontWeight="SemiBold"/>
-                                                                <TextBox Text="{Binding Hours, Mode=TwoWay}" KeyDown="DirectInput_KeyDown" InputScope="Number" Width="100"/>
+                                                                <TextBox Text="{Binding Hours, Mode=TwoWay}" Tag="Hours" KeyDown="DirectInput_KeyDown" InputScope="Number" Width="100"/>
                                                                 <Button Content="Set" Tag="{Binding Id}" Click="DirectSetHours_Click" Style="{StaticResource AccentButtonStyle}"/>
                                                             </StackPanel>
                                                         </Flyout>
@@ -176,7 +176,7 @@
                                                         <Flyout>
                                                             <StackPanel Spacing="8">
                                                                 <TextBlock Text="Set Minutes (0-59):" FontWeight="SemiBold"/>
-                                                                <TextBox Text="{Binding Minutes, Mode=TwoWay}" KeyDown="DirectInput_KeyDown" InputScope="Number" Width="100"/>
+                                                                <TextBox Text="{Binding Minutes, Mode=TwoWay}" Tag="Minutes" KeyDown="DirectInput_KeyDown" InputScope="Number" Width="100"/>
                                                                 <Button Content="Set" Tag="{Binding Id}" Click="DirectSetMinutes_Click" Style="{StaticResource AccentButtonStyle}"/>
                                                             </StackPanel>
                                                         </Flyout>
@@ -203,7 +203,7 @@
                                                         <Flyout>
                                                             <StackPanel Spacing="8">
                                                                 <TextBlock Text="Set Seconds (0-59):" FontWeight="SemiBold"/>
-                                                                <TextBox Text="{Binding Seconds, Mode=TwoWay}" KeyDown="DirectInput_KeyDown" InputScope="Number" Width="100"/>
+                                                                <TextBox Text="{Binding Seconds, Mode=TwoWay}" Tag="Seconds" KeyDown="DirectInput_KeyDown" InputScope="Number" Width="100"/>
                                                                 <Button Content="Set" Tag="{Binding Id}" Click="DirectSetSeconds_Click" Style="{StaticResource AccentButtonStyle}"/>
                                                             </StackPanel>
                                                         </Flyout>
@@ -231,13 +231,13 @@
 
                                     <!-- Toolbar: Play/Pause, Reset, Dismiss Alarm -->
                                     <StackPanel Grid.Row="3" Orientation="Horizontal" Spacing="12" HorizontalAlignment="Center">
-                                        <Button Tag="{Binding Id}" Click="StartPauseTimer_Click" Style="{StaticResource AccentButtonStyle}" Width="42" Height="42" Padding="0" CornerRadius="21" HorizontalContentAlignment="Center" VerticalContentAlignment="Center">
+                                        <Button Tag="{Binding Id}" Click="StartPauseTimer_Click" Style="{StaticResource AccentButtonStyle}" Width="42" Height="42" Padding="0" CornerRadius="21" HorizontalContentAlignment="Center" VerticalContentAlignment="Center" AutomationProperties.Name="Start or pause timer" ToolTipService.ToolTip="Start / Pause">
                                             <FontIcon Glyph="{Binding PlayPauseGlyph}" FontSize="15"/>
                                         </Button>
-                                        <Button Tag="{Binding Id}" Click="ResetTimer_Click" Width="42" Height="42" Padding="0" CornerRadius="21" HorizontalContentAlignment="Center" VerticalContentAlignment="Center">
+                                        <Button Tag="{Binding Id}" Click="ResetTimer_Click" Width="42" Height="42" Padding="0" CornerRadius="21" HorizontalContentAlignment="Center" VerticalContentAlignment="Center" AutomationProperties.Name="Reset timer" ToolTipService.ToolTip="Reset to ready">
                                             <FontIcon Glyph="&#xE895;" FontSize="15"/>
                                         </Button>
-                                        <Button Tag="{Binding Id}" Click="DismissRinging_Click" Visibility="{Binding DismissButtonVisibility}" Background="#FF334B" Foreground="White" Width="42" Height="42" Padding="0" CornerRadius="21" HorizontalContentAlignment="Center" VerticalContentAlignment="Center" ToolTipService.ToolTip="Silence Alarm">
+                                        <Button Tag="{Binding Id}" Click="DismissRinging_Click" Visibility="{Binding DismissButtonVisibility}" Background="#FF334B" Foreground="White" Width="42" Height="42" Padding="0" CornerRadius="21" HorizontalContentAlignment="Center" VerticalContentAlignment="Center" AutomationProperties.Name="Silence alarm" ToolTipService.ToolTip="Silence Alarm">
                                             <FontIcon Glyph="&#xEA8F;" FontSize="15"/>
                                         </Button>
                                     </StackPanel>
@@ -269,7 +269,9 @@
             HorizontalContentAlignment="Center" 
             VerticalContentAlignment="Center"
             Shadow="{StaticResource FabShadow}"
-            Translation="0,0,16">
+            Translation="0,0,16"
+            AutomationProperties.Name="Add timer"
+            ToolTipService.ToolTip="Add Timer">
             <FontIcon Glyph="&#xE710;" FontSize="20"/>
         </Button>
     </Grid>

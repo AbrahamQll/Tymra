@@ -76,16 +76,20 @@ namespace Tymra.UI
         private readonly ObservableCollection<StopwatchCardViewModel> _cardViewModels = new();
         private readonly ObservableCollection<DeviceInformation> _audioDevices = new();
         private readonly MicManager _micManager = new();
+        private bool _isLoadingDevices;
+        private bool _isRestoringMicSettings;
 
         public StopwatchPage()
         {
             this.InitializeComponent();
+            this.NavigationCacheMode = NavigationCacheMode.Required;
+            MainWindow.Current?.RegisterStopwatchPage(this);
 
             StopwatchGridView.ItemsSource = _cardViewModels;
             DeviceComboBox.ItemsSource = _audioDevices;
 
-            // 120FPS Render Loop (~8ms)
-            _renderTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(8) };
+            // Smooth 40FPS Render Loop (~25ms) - perfectly matches .ff centiseconds without UI thread lag
+            _renderTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(25) };
             _renderTimer.Tick += RenderTimer_Tick;
 
             _micManager.OnAudioLevelUpdated += level =>
@@ -108,32 +112,76 @@ namespace Tymra.UI
                 DispatcherQueue.TryEnqueue(() => HandleVoiceCommand(command));
             };
 
+            RestoreMicSettings();
             _ = LoadMicrophonesAsync();
-            _ = _micManager.InitializeSpeechRecognizerAsync();
+        }
+
+        private void RestoreMicSettings()
+        {
+            var settings = MainWindow.Current?.SettingsRepository;
+            if (settings == null) return;
+
+            _isRestoringMicSettings = true;
+            try
+            {
+                MuteToggle.IsOn = settings.GetIntSetting("Stopwatch_MicMuted", 0) == 1;
+                GainSlider.Value = Math.Clamp(settings.GetIntSetting("Stopwatch_MicGain", 100), 0, 200);
+                ClapThresholdSlider.Value = Math.Clamp(settings.GetIntSetting("Stopwatch_ClapThreshold", 30), 10, 90);
+                DetectionToggle.IsOn = settings.GetIntSetting("Stopwatch_MicDetectionEnabled", 1) == 1;
+
+                _micManager.SetMute(MuteToggle.IsOn);
+                _micManager.UpdateGain(GainSlider.Value);
+                _micManager.ClapThreshold = ClapThresholdSlider.Value / 100.0;
+                _micManager.IsDetectionEnabled = DetectionToggle.IsOn;
+                if (GainLabel != null) GainLabel.Text = $"{(int)GainSlider.Value}%";
+                if (ClapThresholdLabel != null) ClapThresholdLabel.Text = $"{(int)ClapThresholdSlider.Value}%";
+            }
+            finally
+            {
+                _isRestoringMicSettings = false;
+            }
         }
 
         private async Task LoadMicrophonesAsync()
         {
-            _audioDevices.Clear();
-            var devices = await MicManager.GetAudioDevicesAsync();
-            foreach (var dev in devices)
+            _isLoadingDevices = true;
+            try
             {
-                _audioDevices.Add(dev);
-            }
+                _audioDevices.Clear();
+                var devices = await MicManager.GetAudioDevicesAsync();
+                foreach (var dev in devices)
+                {
+                    _audioDevices.Add(dev);
+                }
 
-            if (_audioDevices.Count > 0)
-            {
-                DeviceComboBox.SelectedIndex = 0;
+                if (_audioDevices.Count > 0)
+                {
+                    DeviceComboBox.SelectedIndex = 0;
+                    if (DetectionToggle.IsOn && DeviceComboBox.SelectedItem is DeviceInformation first)
+                    {
+                        await _micManager.InitializeAudioGraphAsync(first);
+                    }
+                }
+                else
+                {
+                    StatusText.Text = "No audio input devices found.";
+                }
             }
-            else
+            catch (Exception ex)
             {
-                StatusText.Text = "No audio input devices found.";
+                AppLogger.LogError("STOPWATCH_MIC", $"Failed to enumerate microphones: {ex.Message}");
+                StatusText.Text = $"Microphone error: {ex.Message}";
+            }
+            finally
+            {
+                _isLoadingDevices = false;
             }
         }
 
         private async void DeviceComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
-            if (DeviceComboBox.SelectedItem is DeviceInformation selected)
+            if (_isLoadingDevices) return;
+            if (DetectionToggle.IsOn && DeviceComboBox.SelectedItem is DeviceInformation selected)
             {
                 await _micManager.InitializeAudioGraphAsync(selected);
             }
@@ -147,23 +195,43 @@ namespace Tymra.UI
         private void MuteToggle_Toggled(object sender, RoutedEventArgs e)
         {
             _micManager.SetMute(MuteToggle.IsOn);
+            if (!_isRestoringMicSettings)
+                MainWindow.Current?.SettingsRepository.SetIntSetting("Stopwatch_MicMuted", MuteToggle.IsOn ? 1 : 0);
         }
 
         private void GainSlider_ValueChanged(object sender, RangeBaseValueChangedEventArgs e)
         {
             if (GainLabel != null) GainLabel.Text = $"{(int)e.NewValue}%";
             _micManager.UpdateGain(e.NewValue);
+            if (!_isRestoringMicSettings)
+                MainWindow.Current?.SettingsRepository.SetIntSetting("Stopwatch_MicGain", (int)e.NewValue);
         }
 
         private void ClapThresholdSlider_ValueChanged(object sender, RangeBaseValueChangedEventArgs e)
         {
             _micManager.ClapThreshold = e.NewValue / 100.0;
             if (ClapThresholdLabel != null) ClapThresholdLabel.Text = $"{(int)e.NewValue}%";
+            if (!_isRestoringMicSettings)
+                MainWindow.Current?.SettingsRepository.SetIntSetting("Stopwatch_ClapThreshold", (int)e.NewValue);
         }
 
         private void DetectionToggle_Toggled(object sender, RoutedEventArgs e)
         {
             _micManager.IsDetectionEnabled = DetectionToggle.IsOn;
+            if (!_isRestoringMicSettings)
+                MainWindow.Current?.SettingsRepository.SetIntSetting("Stopwatch_MicDetectionEnabled", DetectionToggle.IsOn ? 1 : 0);
+
+            if (DetectionToggle.IsOn)
+            {
+                if (!_isLoadingDevices && DeviceComboBox.SelectedItem is DeviceInformation selected)
+                    _ = _micManager.InitializeAudioGraphAsync(selected);
+                _ = _micManager.InitializeSpeechRecognizerAsync();
+            }
+            else
+            {
+                _micManager.StopAudioGraph();
+                _micManager.StopSpeechRecognizer();
+            }
         }
 
         private void TriggerAllActiveMicStopwatches()
@@ -181,6 +249,8 @@ namespace Tymra.UI
                     if (!session.IsRunning)
                     {
                         manager.Start(vm.Id);
+                        vm.IsRunning = true;
+                        vm.PlayPauseGlyph = "\uE769";
                     }
                     else
                     {
@@ -210,7 +280,12 @@ namespace Tymra.UI
                         case "Start":
                         case "Shoroo":
                         case "Shuru":
-                            if (!session.IsRunning) manager.Start(vm.Id);
+                            if (!session.IsRunning)
+                            {
+                                manager.Start(vm.Id);
+                                vm.IsRunning = true;
+                                vm.PlayPauseGlyph = "\uE769";
+                            }
                             break;
 
                         case "Lap":
@@ -230,12 +305,20 @@ namespace Tymra.UI
                         case "Waysta":
                         case "Tavaghof":
                         case "Tamam":
-                            if (session.IsRunning) manager.Pause(vm.Id);
+                            if (session.IsRunning)
+                            {
+                                manager.Pause(vm.Id);
+                                vm.IsRunning = false;
+                                vm.PlayPauseGlyph = "\uE768";
+                                UpdateVmDisplay(vm, manager.GetStopwatch(vm.Id)?.TotalElapsed ?? TimeSpan.Zero);
+                            }
                             break;
 
                         case "Reset":
                         case "Dobareh":
                             manager.Reset(vm.Id);
+                            vm.IsRunning = false;
+                            vm.PlayPauseGlyph = "\uE768";
                             vm.DisplayText = "00:00:00.00";
                             vm.LapItems.Clear();
                             break;
@@ -245,16 +328,27 @@ namespace Tymra.UI
             }
         }
 
+        public void Cleanup()
+        {
+            _renderTimer.Stop();
+            _micManager.Dispose();
+        }
+
         protected override void OnNavigatedTo(NavigationEventArgs e)
         {
             base.OnNavigatedTo(e);
             RestoreAndSyncSessionsFromDb();
             _renderTimer.Start();
 
-            // Seamlessly restart audio monitoring upon returning to page
-            if (DeviceComboBox.SelectedItem is DeviceInformation selected)
+            // Restore detection enabled flag and restart audio/speech monitoring only while on this page
+            _micManager.IsDetectionEnabled = DetectionToggle.IsOn;
+            if (!_isLoadingDevices && DetectionToggle.IsOn && DeviceComboBox.SelectedItem is DeviceInformation selected)
             {
                 _ = _micManager.InitializeAudioGraphAsync(selected);
+            }
+            if (DetectionToggle.IsOn)
+            {
+                _ = _micManager.InitializeSpeechRecognizerAsync();
             }
         }
 
@@ -263,6 +357,8 @@ namespace Tymra.UI
             base.OnNavigatedFrom(e);
             _renderTimer.Stop();
             _micManager.StopAudioGraph();
+            _micManager.StopSpeechRecognizer();
+            _micManager.IsDetectionEnabled = false;
         }
 
         private void RestoreAndSyncSessionsFromDb()
@@ -277,7 +373,8 @@ namespace Tymra.UI
                 long nowUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
                 foreach (var p in persisted)
                 {
-                    TimeSpan restoredElapsed = TimeSpan.FromSeconds(p.AccumulatedSeconds + (p.IsRunning ? (nowUnix - p.StartTimestampUnix) : 0));
+                    long deltaSec = p.IsRunning ? Math.Max(0, nowUnix - p.StartTimestampUnix) : 0;
+                    TimeSpan restoredElapsed = TimeSpan.FromSeconds(Math.Max(0, p.AccumulatedSeconds) + deltaSec);
                     manager.RestoreStopwatchSession(p.Id, p.Name, restoredElapsed, p.IsRunning, p.Laps);
                 }
             }
@@ -291,9 +388,14 @@ namespace Tymra.UI
             if (manager == null) return;
 
             var sessions = manager.GetAllStopwatches();
-            if (sessions.Count == 0)
+            var settings = MainWindow.Current?.SettingsRepository;
+            string isInitialized = settings?.GetSetting("Stopwatches_Initialized", "false") ?? "false";
+
+            if (sessions.Count == 0 && isInitialized == "false")
             {
-                manager.CreateStopwatch("Main Stopwatch");
+                Guid defaultId = manager.CreateStopwatch("Main Stopwatch");
+                PersistSessionToDb(defaultId, "Main Stopwatch");
+                settings?.SetSetting("Stopwatches_Initialized", "true");
                 sessions = manager.GetAllStopwatches();
             }
 
@@ -364,7 +466,7 @@ namespace Tymra.UI
 
         private static void UpdateVmDisplay(StopwatchCardViewModel vm, TimeSpan total)
         {
-            vm.DisplayText = total.ToString(@"hh\:mm\:ss\.ff");
+            vm.DisplayText = $"{(int)total.TotalHours:D2}:{total.Minutes:D2}:{total.Seconds:D2}.{total.Milliseconds / 10:D2}";
         }
 
         private static void UpdateVmLaps(StopwatchCardViewModel vm, IReadOnlyList<LapEntry> laps)
@@ -373,8 +475,8 @@ namespace Tymra.UI
             for (int i = laps.Count - 1; i >= 0; i--)
             {
                 var lap = laps[i];
-                string lapTimeStr = lap.LapDuration.ToString(@"hh\:mm\:ss\.ff");
-                string totalTimeStr = lap.TotalDuration.ToString(@"hh\:mm\:ss\.ff");
+                string lapTimeStr = FormatLapDuration(lap.LapDuration);
+                string totalTimeStr = FormatLapDuration(lap.TotalDuration);
 
                 vm.LapItems.Add(new LapDisplayItem(
                     LapNumber: lap.LapNumber,
@@ -387,11 +489,17 @@ namespace Tymra.UI
             }
         }
 
+        private static string FormatLapDuration(TimeSpan span)
+        {
+            return $"{(int)span.TotalHours:D2}:{span.Minutes:D2}:{span.Seconds:D2}.{span.Milliseconds / 10:D2}";
+        }
+
         private void NameTextBox_LostFocus(object sender, RoutedEventArgs e)
         {
             if (sender is TextBox tb && tb.Tag is Guid id)
             {
                 string newName = string.IsNullOrWhiteSpace(tb.Text) ? "Stopwatch" : tb.Text.Trim();
+                MainWindow.Current?.MultiStopwatchEngine.SetName(id, newName);
                 var vm = FindVm(id);
                 if (vm != null)
                 {
@@ -496,11 +604,24 @@ namespace Tymra.UI
                 if (manager == null || MainWindow.Current == null) return;
 
                 var session = manager.GetStopwatch(id);
-                if (session == null || session.Laps.Count == 0) return;
+                if (session == null) return;
+                if (session.Laps.Count == 0)
+                {
+                    var dialog = new ContentDialog
+                    {
+                        Title = "No Laps to Export",
+                        Content = "Record at least one lap before exporting this stopwatch session.",
+                        CloseButtonText = "OK",
+                        XamlRoot = this.XamlRoot
+                    };
+                    await dialog.ShowAsync();
+                    return;
+                }
 
                 var vm = FindVm(id);
                 string exportName = vm?.Name ?? session.Name;
                 var sessionToExport = session with { Name = exportName };
+                string safeFileBase = SanitizeFileName(exportName, "Stopwatch");
 
                 var savePicker = new FileSavePicker();
                 IntPtr hwnd = WindowNative.GetWindowHandle(MainWindow.Current);
@@ -512,7 +633,7 @@ namespace Tymra.UI
                 savePicker.FileTypeChoices.Add("JSON Document", new List<string> { ".json" });
                 savePicker.FileTypeChoices.Add("Garmin TCX Activity", new List<string> { ".tcx" });
 
-                savePicker.SuggestedFileName = $"{exportName}_Laps_{DateTime.Now:yyyyMMdd}";
+                savePicker.SuggestedFileName = $"{safeFileBase}_Laps_{DateTime.Now:yyyyMMdd}";
 
                 var file = await savePicker.PickSaveFileAsync();
                 if (file != null)
@@ -530,6 +651,18 @@ namespace Tymra.UI
                     Debug.WriteLine($"[Export] File written to {file.Path}");
                 }
             }
+        }
+
+        private static string SanitizeFileName(string name, string fallback)
+        {
+            var invalid = Path.GetInvalidFileNameChars();
+            var chars = new char[name.Length];
+            for (int i = 0; i < name.Length; i++)
+            {
+                chars[i] = Array.IndexOf(invalid, name[i]) >= 0 ? '_' : name[i];
+            }
+            string cleaned = new string(chars).Trim().Trim('.');
+            return string.IsNullOrWhiteSpace(cleaned) ? fallback : cleaned;
         }
 
         private StopwatchCardViewModel? FindVm(Guid id)

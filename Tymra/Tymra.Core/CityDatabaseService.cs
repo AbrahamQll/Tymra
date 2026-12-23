@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -22,9 +23,19 @@ public class CityDatabaseService
     private readonly List<CityRecord> _cities = new();
     private readonly object _lock = new();
     private bool _isLoaded;
+    private static readonly ConcurrentDictionary<string, string> _countryNameCache = new(StringComparer.OrdinalIgnoreCase);
+
+    private static string GetCountryName(string code)
+    {
+        return _countryNameCache.GetOrAdd(code, static c =>
+        {
+            try { return new RegionInfo(c).EnglishName; } catch { return c; }
+        });
+    }
 
     public bool IsLoaded => _isLoaded;
     public int LoadedCount => _cities.Count;
+    public string? LastLoadError { get; private set; }
 
     public async Task InitializeAsync()
     {
@@ -55,6 +66,8 @@ public class CityDatabaseService
                     LoadFallbackCities();
                 }
 
+                _cities.Sort((a, b) => b.Population.CompareTo(a.Population));
+
                 _isLoaded = true;
             }
         });
@@ -71,7 +84,6 @@ public class CityDatabaseService
             // Prioritize cities starting with the query, ordered by population
             var startsWithMatches = _cities
                 .Where(c => c.CityName.StartsWith(cleanQuery, StringComparison.OrdinalIgnoreCase))
-                .OrderByDescending(c => c.Population)
                 .Take(maxResults)
                 .ToList();
 
@@ -85,7 +97,6 @@ public class CityDatabaseService
                 .Where(c => !c.CityName.StartsWith(cleanQuery, StringComparison.OrdinalIgnoreCase) &&
                            (c.CityName.Contains(cleanQuery, StringComparison.OrdinalIgnoreCase) ||
                             c.CountryName.Contains(cleanQuery, StringComparison.OrdinalIgnoreCase)))
-                .OrderByDescending(c => c.Population)
                 .Take(maxResults - startsWithMatches.Count);
 
             return startsWithMatches.Concat(containsMatches).ToList();
@@ -117,7 +128,7 @@ public class CityDatabaseService
 
                         if (!string.IsNullOrEmpty(tz))
                         {
-                            _cities.Add(new CityRecord(name, countryCode, countryCode, tz, lat, lon, pop));
+                            _cities.Add(new CityRecord(name, GetCountryName(countryCode), countryCode, tz, lat, lon, pop));
                         }
                     }
                 }
@@ -125,6 +136,7 @@ public class CityDatabaseService
         }
         catch (Exception ex)
         {
+            LastLoadError = $"GeoNames load error: {ex.Message}";
             System.Diagnostics.Debug.WriteLine($"[GeoNames Load Error] {ex.Message}");
         }
     }
@@ -162,6 +174,7 @@ public class CityDatabaseService
         }
         catch (Exception ex)
         {
+            LastLoadError = $"SimpleMaps load error: {ex.Message}";
             System.Diagnostics.Debug.WriteLine($"[SimpleMaps Load Error] {ex.Message}");
         }
     }
@@ -177,7 +190,15 @@ public class CityDatabaseService
             char c = line[i];
             if (c == '"')
             {
-                inQuotes = !inQuotes;
+                if (inQuotes && i + 1 < line.Length && line[i + 1] == '"')
+                {
+                    cur.Append('"');
+                    i++;
+                }
+                else
+                {
+                    inQuotes = !inQuotes;
+                }
             }
             else if (c == ',' && !inQuotes)
             {

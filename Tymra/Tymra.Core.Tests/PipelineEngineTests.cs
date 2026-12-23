@@ -75,4 +75,73 @@ public class PipelineEngineTests
         Assert.Equal(PipelineNodeStatus.Completed, item1!.Status);
         Assert.Equal(PipelineNodeStatus.Running, item2!.Status);
     }
+
+    [Fact]
+    public void CompleteStepEarly_AlreadyCompleted_DoesNotFireEventTwice()
+    {
+        var engine = new PipelineEngine();
+        Guid n1 = engine.CreateNode("Step 1", TimeSpan.FromSeconds(30));
+
+        int eventCount = 0;
+        engine.OnNodeCompleted += _ => eventCount++;
+
+        engine.StartNode(n1);
+        engine.CompleteStepEarly(n1);
+        engine.CompleteStepEarly(n1);
+
+        Assert.Equal(1, eventCount);
+    }
+
+    [Fact]
+    public void OnNodeCompleted_InvokedOutsideLock_AllowsReentry()
+    {
+        var engine = new PipelineEngine();
+        Guid n1 = engine.CreateNode("Step 1", TimeSpan.FromSeconds(10));
+        PipelineNodeItem? fetchedInsideHandler = null;
+
+        engine.OnNodeCompleted += completed =>
+        {
+            fetchedInsideHandler = engine.GetNode(completed.Id);
+        };
+
+        engine.StartNode(n1);
+        engine.CompleteStepEarly(n1);
+
+        Assert.NotNull(fetchedInsideHandler);
+        Assert.Equal(PipelineNodeStatus.Completed, fetchedInsideHandler.Status);
+    }
+
+    [Fact]
+    public void ConnectNodes_Cycle_ReturnsFalse()
+    {
+        var engine = new PipelineEngine();
+        Guid a = engine.CreateNode("A", TimeSpan.FromSeconds(10));
+        Guid b = engine.CreateNode("B", TimeSpan.FromSeconds(10));
+
+        Assert.True(engine.ConnectNodes(a, b));
+        Assert.False(engine.ConnectNodes(b, a));
+        Assert.False(engine.ConnectNodes(a, a));
+    }
+
+    [Fact]
+    public void RestoreGraph_OnNodeCompleted_InvokedOutsideLock_AllowsReentry()
+    {
+        var engine = new PipelineEngine();
+        Guid id = Guid.NewGuid();
+        var loaded = new System.Collections.Generic.List<PipelineNodeItem>
+        {
+            new(id, "Step 1", TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(5), 50,
+                PipelineNodeStatus.Running, 0, 0, System.Array.Empty<Guid>(), System.Array.Empty<Guid>(), "", "", "Alert_01")
+        };
+
+        bool handlerCompleted = false;
+        engine.OnNodeCompleted += completed =>
+        {
+            var fetched = System.Threading.Tasks.Task.Run(() => engine.GetNode(completed.Id)).GetAwaiter().GetResult();
+            handlerCompleted = fetched != null && fetched.Status == PipelineNodeStatus.Completed;
+        };
+
+        engine.RestoreGraph(loaded, new System.Collections.Generic.List<(Guid, Guid)>(), backgroundDeltaSeconds: 10);
+        Assert.True(handlerCompleted);
+    }
 }

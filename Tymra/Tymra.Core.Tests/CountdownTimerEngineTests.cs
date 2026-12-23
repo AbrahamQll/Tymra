@@ -40,4 +40,18 @@ public class CountdownTimerEngineTests
         Assert.Equal(TimeSpan.FromSeconds(40), nextTimer.InitialDuration); // 60s - 20s = 40s
         Assert.True(nextTimer.IsRunning);
     }
+
+    [Fact]
+    public void RestoreTimer_ClearedZeroDuration_DoesNotMarkExpired()
+    {
+        var engine = new CountdownTimerEngine();
+        Guid id = Guid.NewGuid();
+
+        engine.RestoreTimer(id, "Cleared", TimeSpan.Zero, TimeSpan.Zero, isRunning: false, "Alert_01");
+        var item = engine.GetTimer(id);
+
+        Assert.NotNull(item);
+        Assert.False(item.IsExpired);
+        Assert.False(item.IsRunning);
+    }
 }

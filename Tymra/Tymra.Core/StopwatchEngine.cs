@@ -76,6 +76,11 @@ public class StopwatchEngine
                 _lastLapTicks += ticks;
             }
 
+            if (_accumulatedTicks < _lastLapTicks)
+            {
+                _accumulatedTicks = _lastLapTicks;
+            }
+
             if (isRunning)
             {
                 _startTicks = MonotonicClock.GetTimestampTicks();

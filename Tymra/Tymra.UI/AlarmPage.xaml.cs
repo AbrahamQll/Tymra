@@ -26,7 +26,8 @@ namespace Tymra.UI
 
         public int Hours { get; set; } = 7;
         public int Minutes { get; set; } = 0;
-
+        public int Seconds { get; set; } = 0;
+        public string SecondsDisplay => $"{Seconds:D2}";
         public string HoursDisplay => $"{Hours:D2}";
         public string MinutesDisplay => $"{Minutes:D2}";
         public string AmPmText => Hours >= 12 ? "PM" : "AM";
@@ -144,9 +145,23 @@ namespace Tymra.UI
             OnPropertyChanged(nameof(HoursDisplay));
             OnPropertyChanged(nameof(MinutesDisplay));
             OnPropertyChanged(nameof(AmPmText));
+            OnPropertyChanged(nameof(SecondsDisplay));
         }
 
-        public int SnoozeMinutes { get; set; } = 10;
+        private int _snoozeMinutes = 10;
+        public int SnoozeMinutes
+        {
+            get => _snoozeMinutes;
+            set
+            {
+                _snoozeMinutes = value;
+                OnPropertyChanged(nameof(SnoozeMinutes));
+                OnPropertyChanged(nameof(SnoozeButtonText));
+            }
+        }
+
+        public string SnoozeButtonText => $"Snooze (+{SnoozeMinutes}m)";
+
         public int SnoozeIndex
         {
             get => SnoozeMinutes switch { 5 => 0, 15 => 2, _ => 1 };
@@ -170,8 +185,25 @@ namespace Tymra.UI
     {
         private readonly DispatcherTimer _tickerTimer;
         private readonly ObservableCollection<AlarmCardViewModel> _alarmViewModels = new();
-        private readonly HashSet<Guid> _activeRingingAlarms = new();
         private AlarmPersistenceRepository? _repository;
+        private bool _isSyncing;
+
+        // Cached brushes to avoid per-tick allocations
+        private static readonly SolidColorBrush RingingBorderBrush = new(Windows.UI.Color.FromArgb(255, 255, 51, 75));
+        private static readonly SolidColorBrush RingingGlowBrush = new(Windows.UI.Color.FromArgb(35, 255, 30, 60));
+        private static readonly SolidColorBrush RingingBadgeBgBrush = new(Windows.UI.Color.FromArgb(50, 255, 30, 60));
+        private static readonly SolidColorBrush RingingBadgeTextBrush = new(Windows.UI.Color.FromArgb(255, 255, 200, 200));
+
+        private static readonly SolidColorBrush EnabledBorderBrush = new(Windows.UI.Color.FromArgb(255, 0, 180, 255));
+        private static readonly SolidColorBrush EnabledGlowBrush = new(Windows.UI.Color.FromArgb(25, 0, 180, 255));
+        private static readonly SolidColorBrush EnabledBadgeBgBrush = new(Windows.UI.Color.FromArgb(30, 0, 180, 255));
+        private static readonly SolidColorBrush EnabledBadgeTextBrush = new(Windows.UI.Color.FromArgb(255, 0, 200, 255));
+
+        private static readonly SolidColorBrush DisabledBorderBrush = new(Windows.UI.Color.FromArgb(140, 110, 120, 135));
+        private static readonly SolidColorBrush DisabledGlowBrush = new(Windows.UI.Color.FromArgb(18, 128, 128, 128));
+        private static readonly SolidColorBrush DisabledAccentTextBrush = new(Windows.UI.Color.FromArgb(255, 130, 140, 155));
+        private static readonly SolidColorBrush DisabledBadgeBgBrush = new(Windows.UI.Color.FromArgb(28, 128, 128, 128));
+        private static readonly SolidColorBrush DisabledBadgeTextBrush = new(Windows.UI.Color.FromArgb(255, 120, 130, 145));
 
         public AlarmPage()
         {
@@ -179,35 +211,39 @@ namespace Tymra.UI
 
             AlarmsGridView.ItemsSource = _alarmViewModels;
 
-            string dbPath = Path.Combine(AppContext.BaseDirectory, "tymra.db");
-            _repository = new AlarmPersistenceRepository(dbPath);
+            _repository = MainWindow.Current?.AlarmRepository;
 
-            // 500ms ticker for live "Rings In..." calculations & alarm detection
+            // 500ms ticker for updating live card countdowns while on this page
             _tickerTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
             _tickerTimer.Tick += TickerTimer_Tick;
+        }
 
-            StickyAlarmService.OnAlarmDismissed += () =>
+        private void HandleItemDismissed(string type, Guid id)
+        {
+            if (type != "alarm") return;
+            DispatcherQueue.TryEnqueue(() =>
             {
-                DispatcherQueue.TryEnqueue(() =>
+                var vm = FindVm(id);
+                if (vm != null)
                 {
-                    foreach (var vm in _alarmViewModels)
+                    var engine = MainWindow.Current?.AlarmEngine;
+                    var updated = engine?.GetAlarm(id);
+                    vm.IsRinging = false;
+                    if (updated != null)
                     {
-                        if (vm.IsRinging)
-                        {
-                            var engine = MainWindow.Current?.AlarmEngine;
-                            engine?.DismissAlarm(vm.Id);
-                            vm.IsRinging = false;
-                            PersistAlarmToDb(vm);
-                        }
+                        vm.IsEnabled = updated.IsEnabled;
+                        UpdateVmTimeUntil(vm, updated.NextOccurrence);
                     }
-                    _activeRingingAlarms.Clear();
-                });
-            };
+                    UpdateVmStyles(vm);
+                }
+            });
         }
 
         protected override void OnNavigatedTo(NavigationEventArgs e)
         {
             base.OnNavigatedTo(e);
+            _repository = MainWindow.Current?.AlarmRepository;
+            StickyAlarmService.OnItemDismissed += HandleItemDismissed;
             RestoreAndSyncAlarmsFromDb();
             _tickerTimer.Start();
         }
@@ -215,6 +251,7 @@ namespace Tymra.UI
         protected override void OnNavigatedFrom(NavigationEventArgs e)
         {
             base.OnNavigatedFrom(e);
+            StickyAlarmService.OnItemDismissed -= HandleItemDismissed;
             _tickerTimer.Stop();
         }
 
@@ -241,38 +278,52 @@ namespace Tymra.UI
             if (engine == null) return;
 
             var alarms = engine.GetAllAlarms();
-            if (alarms.Count == 0)
+            var settings = MainWindow.Current?.SettingsRepository;
+            string isInitialized = settings?.GetSetting("Alarm_Initialized", "false") ?? "false";
+
+            if (alarms.Count == 0 && isInitialized == "false")
             {
                 Guid id = engine.CreateAlarm("Morning Workout", new TimeOnly(7, 0), AlarmDays.Weekdays, "Alert_01", 10);
                 var created = engine.GetAlarm(id);
                 if (created != null) _repository?.SaveAlarm(created);
+                settings?.SetSetting("Alarm_Initialized", "true");
                 alarms = engine.GetAllAlarms();
             }
 
             var availableSounds = SoundManager.GetAvailableSounds();
 
-            _alarmViewModels.Clear();
-            foreach (var a in alarms)
+            _isSyncing = true;
+            try
             {
-                var vm = new AlarmCardViewModel
+                _alarmViewModels.Clear();
+                foreach (var a in alarms)
                 {
-                    Id = a.Id,
-                    Title = a.Title,
-                    Hours = a.TimeOfDay.Hour,
-                    Minutes = a.TimeOfDay.Minute,
-                    Days = a.Days,
-                    IsEnabled = a.IsEnabled,
-                    SnoozeMinutes = a.SnoozeMinutes,
-                    SelectedSound = a.SoundName,
-                    AvailableSounds = availableSounds
-                };
+                    var vm = new AlarmCardViewModel
+                    {
+                        Id = a.Id,
+                        Title = a.Title,
+                        Hours = a.TimeOfDay.Hour,
+                        Minutes = a.TimeOfDay.Minute,
+                        Seconds = a.TimeOfDay.Second,
+                        Days = a.Days,
+                        IsEnabled = a.IsEnabled,
+                        IsRinging = a.IsRinging,
+                        SnoozeMinutes = a.SnoozeMinutes,
+                        SelectedSound = a.SoundName,
+                        AvailableSounds = availableSounds
+                    };
 
-                vm.NotifyDigitChanges();
-                vm.NotifyDayStyles();
-                UpdateVmTimeUntil(vm, a.NextOccurrence);
-                UpdateVmStyles(vm);
+                    vm.NotifyDigitChanges();
+                    vm.NotifyDayStyles();
+                    UpdateVmTimeUntil(vm, a.NextOccurrence);
+                    UpdateVmStyles(vm);
 
-                _alarmViewModels.Add(vm);
+                    _alarmViewModels.Add(vm);
+                }
+            }
+            finally
+            {
+                _isSyncing = false;
             }
         }
 
@@ -281,34 +332,20 @@ namespace Tymra.UI
             var engine = MainWindow.Current?.AlarmEngine;
             if (engine == null) return;
 
-            DateTime now = DateTime.Now;
-            var triggered = engine.CheckAndTriggerAlarms(now);
-
-            // Handle Triggered Ringing Alarms
-            foreach (var item in triggered)
-            {
-                if (!_activeRingingAlarms.Contains(item.Id))
-                {
-                    _activeRingingAlarms.Add(item.Id);
-                    StickyAlarmService.ShowStickyAlarmToast(item.Title, $"Alarm for {item.TimeOfDay:h:mm tt} is ringing!", item.SoundName);
-
-                    var vm = FindVm(item.Id);
-                    if (vm != null)
-                    {
-                        vm.IsRinging = true;
-                        UpdateVmStyles(vm);
-                    }
-                }
-            }
-
-            // Update live "Rings in..." ticker across all cards
+            // Update live "Rings in..." ticker and ringing state across all cards
             foreach (var vm in _alarmViewModels)
             {
                 var item = engine.GetAlarm(vm.Id);
                 if (item != null)
                 {
+                    bool stateChanged = vm.IsRinging != item.IsRinging || vm.IsEnabled != item.IsEnabled;
+                    vm.IsRinging = item.IsRinging;
+                    vm.IsEnabled = item.IsEnabled;
                     UpdateVmTimeUntil(vm, item.NextOccurrence);
-                    UpdateVmStyles(vm);
+                    if (stateChanged)
+                    {
+                        UpdateVmStyles(vm);
+                    }
                 }
             }
         }
@@ -329,37 +366,35 @@ namespace Tymra.UI
         {
             if (vm.IsRinging)
             {
-                // Hot Pulsing Crimson Red Neon Halo
-                vm.CardBorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 255, 51, 75));
-                vm.NeonGlowBackgroundBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(35, 255, 30, 60));
-                vm.AccentTextBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 255, 51, 75));
-                vm.RingsInBadgeBackground = new SolidColorBrush(Windows.UI.Color.FromArgb(50, 255, 30, 60));
-                vm.RingsInTextBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 255, 200, 200));
+                vm.CardBorderBrush = RingingBorderBrush;
+                vm.NeonGlowBackgroundBrush = RingingGlowBrush;
+                vm.AccentTextBrush = RingingBorderBrush;
+                vm.RingsInBadgeBackground = RingingBadgeBgBrush;
+                vm.RingsInTextBrush = RingingBadgeTextBrush;
             }
             else if (vm.IsEnabled)
             {
-                // Vibrant Electric Sapphire Cyan Neon Halo
-                vm.CardBorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0, 180, 255));
-                vm.NeonGlowBackgroundBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(25, 0, 180, 255));
-                vm.AccentTextBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0, 180, 255));
-                vm.RingsInBadgeBackground = new SolidColorBrush(Windows.UI.Color.FromArgb(30, 0, 180, 255));
-                vm.RingsInTextBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0, 200, 255));
+                vm.CardBorderBrush = EnabledBorderBrush;
+                vm.NeonGlowBackgroundBrush = EnabledGlowBrush;
+                vm.AccentTextBrush = EnabledBorderBrush;
+                vm.RingsInBadgeBackground = EnabledBadgeBgBrush;
+                vm.RingsInTextBrush = EnabledBadgeTextBrush;
             }
             else
             {
-                // Deep Stealth Graphite Halo
-                vm.CardBorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 55, 65, 80));
-                vm.NeonGlowBackgroundBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(10, 255, 255, 255));
-                vm.AccentTextBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 140, 150, 165));
-                vm.RingsInBadgeBackground = new SolidColorBrush(Windows.UI.Color.FromArgb(20, 255, 255, 255));
-                vm.RingsInTextBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 150, 160, 175));
+                vm.CardBorderBrush = DisabledBorderBrush;
+                vm.NeonGlowBackgroundBrush = DisabledGlowBrush;
+                vm.AccentTextBrush = DisabledAccentTextBrush;
+                vm.RingsInBadgeBackground = DisabledBadgeBgBrush;
+                vm.RingsInTextBrush = DisabledBadgeTextBrush;
             }
         }
 
         private void CommitAlarm(AlarmCardViewModel vm)
         {
             vm.NotifyDigitChanges();
-            var timeOfDay = new TimeOnly(vm.Hours, vm.Minutes);
+            var timeOfDay = new TimeOnly(vm.Hours, vm.Minutes, vm.Seconds);
+
 
             var engine = MainWindow.Current?.AlarmEngine;
             engine?.UpdateAlarmDetails(vm.Id, vm.Title, timeOfDay, vm.Days, vm.SelectedSound, vm.SnoozeMinutes);
@@ -367,6 +402,11 @@ namespace Tymra.UI
             var item = engine?.GetAlarm(vm.Id);
             if (item != null)
             {
+                if (vm.IsRinging)
+                {
+                    StickyAlarmService.ClearRingingItem(vm.Id);
+                    vm.IsRinging = false;
+                }
                 UpdateVmTimeUntil(vm, item.NextOccurrence);
                 UpdateVmStyles(vm);
                 PersistAlarmToDb(vm);
@@ -388,21 +428,23 @@ namespace Tymra.UI
         private void DecHours_Click(object sender, RoutedEventArgs e) => AdjustTime(sender, -1, 0);
         private void IncMinutes_Click(object sender, RoutedEventArgs e) => AdjustTime(sender, 0, 1);
         private void DecMinutes_Click(object sender, RoutedEventArgs e) => AdjustTime(sender, 0, -1);
-
-        private void AdjustTime(object sender, int dH, int dM)
+        private void IncSeconds_Click(object sender, RoutedEventArgs e) => AdjustTime(sender, 0, 0, 1);
+        private void DecSeconds_Click(object sender, RoutedEventArgs e) => AdjustTime(sender, 0, 0, -1);
+        private void AdjustTime(object sender, int dH, int dM, int dS = 0)
         {
             if (sender is FrameworkElement fe && fe.Tag is Guid id && FindVm(id) is AlarmCardViewModel vm)
             {
                 vm.Hours = (vm.Hours + dH + 24) % 24;
                 vm.Minutes = (vm.Minutes + dM + 60) % 60;
+                vm.Seconds = (vm.Seconds + dS + 60) % 60;
                 CommitAlarm(vm);
             }
         }
 
         private void HoursPod_PointerWheelChanged(object sender, PointerRoutedEventArgs e) => ApplyWheelDelta(sender, e, 1, 0);
         private void MinutesPod_PointerWheelChanged(object sender, PointerRoutedEventArgs e) => ApplyWheelDelta(sender, e, 0, 1);
-
-        private void ApplyWheelDelta(object sender, PointerRoutedEventArgs e, int dH, int dM)
+        private void SecondsPod_PointerWheelChanged(object sender, PointerRoutedEventArgs e) => ApplyWheelDelta(sender, e, 0, 0, 1);
+        private void ApplyWheelDelta(object sender, PointerRoutedEventArgs e, int dH, int dM, int dS = 0)
         {
             if (sender is FrameworkElement fe && fe.Tag is Guid id && FindVm(id) is AlarmCardViewModel vm)
             {
@@ -411,9 +453,20 @@ namespace Tymra.UI
 
                 vm.Hours = (vm.Hours + (dH * step) + 24) % 24;
                 vm.Minutes = (vm.Minutes + (dM * step) + 60) % 60;
+                vm.Seconds = (vm.Seconds + (dS * step) + 60) % 60;
 
                 CommitAlarm(vm);
                 e.Handled = true;
+            }
+        }
+
+        private void DirectSetSeconds_Click(object sender, RoutedEventArgs e)
+        {
+            if (sender is Button btn && btn.Tag is Guid id && FindVm(id) is AlarmCardViewModel vm)
+            {
+                vm.Seconds = Math.Clamp(vm.Seconds, 0, 59);
+                CommitAlarm(vm);
+                CloseParentFlyout(btn);
             }
         }
 
@@ -431,6 +484,7 @@ namespace Tymra.UI
             {
                 vm.Hours = Math.Clamp(vm.Hours, 0, 23);
                 CommitAlarm(vm);
+                CloseParentFlyout(btn);
             }
         }
 
@@ -440,6 +494,7 @@ namespace Tymra.UI
             {
                 vm.Minutes = Math.Clamp(vm.Minutes, 0, 59);
                 CommitAlarm(vm);
+                CloseParentFlyout(btn);
             }
         }
 
@@ -447,7 +502,30 @@ namespace Tymra.UI
         {
             if (e.Key == Windows.System.VirtualKey.Enter && sender is TextBox tb && tb.DataContext is AlarmCardViewModel vm)
             {
+                if (int.TryParse(tb.Text?.Trim(), out int parsed))
+                {
+                    switch (tb.Tag?.ToString())
+                    {
+                        case "Hours": vm.Hours = Math.Clamp(parsed, 0, 23); break;
+                        case "Minutes": vm.Minutes = Math.Clamp(parsed, 0, 59); break;
+                        case "Seconds": vm.Seconds = Math.Clamp(parsed, 0, 59); break;
+                    }
+                }
                 CommitAlarm(vm);
+                CloseParentFlyout(tb);
+            }
+        }
+
+        private static void CloseParentFlyout(FrameworkElement element)
+        {
+            DependencyObject current = element;
+            while (current != null && current is not FlyoutPresenter)
+            {
+                current = VisualTreeHelper.GetParent(current);
+            }
+            if (current is FlyoutPresenter presenter && presenter.Parent is Popup popup)
+            {
+                popup.IsOpen = false;
             }
         }
 
@@ -495,7 +573,8 @@ namespace Tymra.UI
             var engine = MainWindow.Current?.AlarmEngine;
             if (engine == null) return;
 
-            var timeOfDay = new TimeOnly(targetTime.Hour, targetTime.Minute);
+            // Preserve seconds so relative nap/sleep presets (20m, 45m, 8h) match the exact duration.
+            var timeOfDay = new TimeOnly(targetTime.Hour, targetTime.Minute, targetTime.Second);
             Guid id = engine.CreateAlarm(title, timeOfDay, days, "Alert_01", 10);
 
             var created = engine.GetAlarm(id);
@@ -516,36 +595,56 @@ namespace Tymra.UI
         // Card Settings & Actions
         private void AlarmToggle_Toggled(object sender, RoutedEventArgs e)
         {
+            if (_isSyncing) return;
             if (sender is ToggleSwitch ts && ts.Tag is Guid id)
             {
                 var engine = MainWindow.Current?.AlarmEngine;
                 var vm = FindVm(id);
                 if (engine == null || vm == null) return;
 
+                var before = engine.GetAlarm(id);
+                if (before != null && before.IsEnabled == ts.IsOn) return;
+
                 engine.ToggleAlarm(id, ts.IsOn);
                 var item = engine.GetAlarm(id);
 
                 if (item != null)
                 {
+                    if (!ts.IsOn) StickyAlarmService.ClearRingingItem(id);
+                    vm.IsRinging = item.IsRinging;
                     UpdateVmTimeUntil(vm, item.NextOccurrence);
                     UpdateVmStyles(vm);
-                    _repository?.UpdateAlarmEnabled(id, ts.IsOn);
+                    PersistAlarmToDb(vm);
                 }
             }
         }
 
         private void TitleTextBox_LostFocus(object sender, RoutedEventArgs e)
         {
+            if (_isSyncing) return;
             if (sender is TextBox tb && tb.Tag is Guid id && FindVm(id) is AlarmCardViewModel vm)
             {
+                if (string.IsNullOrWhiteSpace(tb.Text))
+                {
+                    var current = MainWindow.Current?.AlarmEngine.GetAlarm(id);
+                    if (current != null)
+                    {
+                        vm.Title = current.Title;
+                        tb.Text = current.Title;
+                    }
+                    return;
+                }
                 CommitAlarm(vm);
             }
         }
 
         private void SoundComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
+            if (_isSyncing) return;
             if (sender is ComboBox cb && cb.Tag is Guid id && FindVm(id) is AlarmCardViewModel vm && cb.SelectedItem is string soundName)
             {
+                var current = MainWindow.Current?.AlarmEngine.GetAlarm(id);
+                if (current != null && string.Equals(current.SoundName, soundName, StringComparison.Ordinal)) return;
                 vm.SelectedSound = soundName;
                 CommitAlarm(vm);
             }
@@ -553,8 +652,11 @@ namespace Tymra.UI
 
         private void SnoozeComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
+            if (_isSyncing) return;
             if (sender is ComboBox cb && cb.Tag is Guid id && FindVm(id) is AlarmCardViewModel vm)
             {
+                var current = MainWindow.Current?.AlarmEngine.GetAlarm(id);
+                if (current != null && current.SnoozeMinutes == vm.SnoozeMinutes) return;
                 CommitAlarm(vm);
             }
         }
@@ -568,8 +670,7 @@ namespace Tymra.UI
                 if (engine == null || vm == null) return;
 
                 engine.SnoozeAlarm(id, vm.SnoozeMinutes);
-                _activeRingingAlarms.Remove(id);
-                StickyAlarmService.StopAudio();
+                StickyAlarmService.ClearRingingItem(id);
 
                 vm.IsRinging = false;
                 var item = engine.GetAlarm(id);
@@ -586,23 +687,9 @@ namespace Tymra.UI
         {
             if (sender is Button btn && btn.Tag is Guid id)
             {
-                var engine = MainWindow.Current?.AlarmEngine;
+                StickyAlarmService.DismissItem(id, "alarm");
                 var vm = FindVm(id);
-                if (engine == null || vm == null) return;
-
-                engine.DismissAlarm(id);
-                _activeRingingAlarms.Remove(id);
-                StickyAlarmService.StopAudio();
-
-                vm.IsRinging = false;
-                var item = engine.GetAlarm(id);
-                if (item != null)
-                {
-                    vm.IsEnabled = item.IsEnabled;
-                    UpdateVmTimeUntil(vm, item.NextOccurrence);
-                    UpdateVmStyles(vm);
-                    PersistAlarmToDb(vm);
-                }
+                if (vm != null) vm.IsRinging = false;
             }
         }
 
@@ -634,8 +721,7 @@ namespace Tymra.UI
                 var engine = MainWindow.Current?.AlarmEngine;
                 engine?.DeleteAlarm(id);
                 _repository?.DeleteAlarm(id);
-                _activeRingingAlarms.Remove(id);
-                StickyAlarmService.StopAudio();
+                StickyAlarmService.ClearRingingItem(id);
 
                 var vm = FindVm(id);
                 if (vm != null) _alarmViewModels.Remove(vm);

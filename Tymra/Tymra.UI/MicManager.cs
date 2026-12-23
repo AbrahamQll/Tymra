@@ -36,13 +36,17 @@ public class MicManager
     private SpeechRecognizer? _speechRecognizer;
 
     private readonly ClapDetectorStateMachine _clapDetector = new();
+    private readonly object _clapLock = new();
 
     public volatile bool IsDetectionEnabled = true;
     public double ClapThreshold { get; set; } = 0.30;
     public double InputGainPercent { get; set; } = 100.0;
     public bool IsMuted { get; set; } = false;
 
-    private DateTime _lastMeterUpdate = DateTime.MinValue;
+    private long _lastMeterUpdateTicks;
+    private volatile bool _isDisposed;
+    private int _audioGraphVersion;
+    private int _speechVersion;
 
     public event Action<double>? OnAudioLevelUpdated;
     public event Action? OnClapDetected;
@@ -69,6 +73,10 @@ public class MicManager
     public async Task InitializeAudioGraphAsync(DeviceInformation device)
     {
         StopAudioGraph();
+        int version = System.Threading.Interlocked.Increment(ref _audioGraphVersion);
+        AudioGraph? localGraph = null;
+        AudioDeviceInputNode? localInput = null;
+        AudioFrameOutputNode? localFrame = null;
 
         try
         {
@@ -78,43 +86,65 @@ public class MicManager
             };
 
             CreateAudioGraphResult graphResult = await AudioGraph.CreateAsync(settings);
+            if (_isDisposed || version != System.Threading.Volatile.Read(ref _audioGraphVersion))
+            {
+                if (graphResult.Status == AudioGraphCreationStatus.Success) graphResult.Graph.Dispose();
+                return;
+            }
+
             if (graphResult.Status != AudioGraphCreationStatus.Success)
             {
                 OnStatusChanged?.Invoke($"AudioGraph creation failed: {graphResult.Status}");
                 return;
             }
 
-            _audioGraph = graphResult.Graph;
+            localGraph = graphResult.Graph;
 
             AudioEncodingProperties inputEncoding = AudioEncodingProperties.CreatePcm(48000, 1, 32);
             inputEncoding.Subtype = MediaEncodingSubtypes.Float;
 
             CreateAudioDeviceInputNodeResult inputResult =
-                await _audioGraph.CreateDeviceInputNodeAsync(MediaCategory.Speech, inputEncoding, device);
+                await localGraph.CreateDeviceInputNodeAsync(MediaCategory.Speech, inputEncoding, device);
+
+            if (_isDisposed || version != System.Threading.Volatile.Read(ref _audioGraphVersion))
+            {
+                if (inputResult.Status == AudioDeviceNodeCreationStatus.Success) inputResult.DeviceInputNode.Dispose();
+                localGraph.Dispose();
+                return;
+            }
 
             if (inputResult.Status != AudioDeviceNodeCreationStatus.Success)
             {
                 OnStatusChanged?.Invoke($"Mic open failed: {inputResult.Status}.");
-                _audioGraph.Dispose();
-                _audioGraph = null;
+                localGraph.Dispose();
                 return;
             }
 
-            _inputNode = inputResult.DeviceInputNode;
-            _inputNode.OutgoingGain = IsMuted ? 0.0 : (InputGainPercent / 100.0);
+            localInput = inputResult.DeviceInputNode;
+            localInput.OutgoingGain = IsMuted ? 0.0 : (InputGainPercent / 100.0);
 
-            _frameOutputNode = _audioGraph.CreateFrameOutputNode(inputEncoding);
-            _inputNode.AddOutgoingConnection(_frameOutputNode);
+            localFrame = localGraph.CreateFrameOutputNode(inputEncoding);
+            localInput.AddOutgoingConnection(localFrame);
 
-            _audioGraph.QuantumStarted += AudioGraph_QuantumStarted;
-            _audioGraph.Start();
-            _inputNode.Start();
+            _audioGraph = localGraph;
+            _inputNode = localInput;
+            _frameOutputNode = localFrame;
+
+            localGraph.QuantumStarted += AudioGraph_QuantumStarted;
+            localGraph.Start();
+            localInput.Start();
 
             OnStatusChanged?.Invoke("Microphone initialized and monitoring.");
         }
         catch (Exception ex)
         {
-            OnStatusChanged?.Invoke($"AudioGraph init exception: {ex.Message}");
+            localFrame?.Dispose();
+            localInput?.Dispose();
+            localGraph?.Dispose();
+            if (!_isDisposed && version == System.Threading.Volatile.Read(ref _audioGraphVersion))
+            {
+                OnStatusChanged?.Invoke($"AudioGraph init exception: {ex.Message}");
+            }
         }
     }
 
@@ -162,56 +192,88 @@ public class MicManager
             if (a > peak) peak = a;
         }
 
-        if ((DateTime.Now - _lastMeterUpdate).TotalMilliseconds > 33)
+        long nowTicks = MonotonicClock.GetTimestampTicks();
+        if (MonotonicClock.GetElapsedSeconds(_lastMeterUpdateTicks, nowTicks) > 0.033)
         {
-            _lastMeterUpdate = DateTime.Now;
+            _lastMeterUpdateTicks = nowTicks;
             double level = Math.Min(100.0, Math.Sqrt(peak) * 100.0);
             OnAudioLevelUpdated?.Invoke(level);
         }
 
-        _clapDetector.ProcessLevel(peak, ClapThreshold, DateTime.Now);
+        if (IsDetectionEnabled)
+        {
+            DateTime now = DateTime.UtcNow;
+            lock (_clapLock)
+            {
+                _clapDetector.ProcessLevel(peak, ClapThreshold, now);
+            }
+        }
     }
 
     public async Task InitializeSpeechRecognizerAsync()
     {
+        if (_isDisposed || _speechRecognizer != null) return;
+        int version = System.Threading.Interlocked.Increment(ref _speechVersion);
+        SpeechRecognizer? localRecognizer = null;
         try
         {
             var lang = new Language("en-US");
-            _speechRecognizer = new SpeechRecognizer(lang);
+            localRecognizer = new SpeechRecognizer(lang);
 
             string[] phrases =
             {
-                "Start", "Lap", "Stop", "End",
+                "Start", "Lap", "Stop", "End", "Reset",
                 "Shoroo", "Shuru",
                 "Doreh", "Dora",
                 "Vaysta", "Waysta",
-                "Tavaghof", "Tamam"
+                "Tavaghof", "Tamam",
+                "Dobareh"
             };
 
-            _speechRecognizer.Constraints.Clear();
-            _speechRecognizer.Constraints.Add(
+            localRecognizer.Constraints.Clear();
+            localRecognizer.Constraints.Add(
                 new SpeechRecognitionListConstraint(phrases, "VoiceCommands"));
 
-            var compile = await _speechRecognizer.CompileConstraintsAsync();
+            var compile = await localRecognizer.CompileConstraintsAsync();
+            if (_isDisposed || version != System.Threading.Volatile.Read(ref _speechVersion))
+            {
+                localRecognizer.Dispose();
+                return;
+            }
+
             if (compile.Status != SpeechRecognitionResultStatus.Success)
             {
+                localRecognizer.Dispose();
                 OnStatusChanged?.Invoke($"Speech compile failed: {compile.Status}");
                 return;
             }
 
-            _speechRecognizer.ContinuousRecognitionSession.ResultGenerated +=
+            localRecognizer.ContinuousRecognitionSession.ResultGenerated +=
                 ContinuousRecognitionSession_ResultGenerated;
-            _speechRecognizer.ContinuousRecognitionSession.Completed +=
+            localRecognizer.ContinuousRecognitionSession.Completed +=
                 ContinuousRecognitionSession_Completed;
 
-            await _speechRecognizer.ContinuousRecognitionSession
+            _speechRecognizer = localRecognizer;
+
+            await localRecognizer.ContinuousRecognitionSession
                 .StartAsync(SpeechContinuousRecognitionMode.Default);
+
+            if (_isDisposed || version != System.Threading.Volatile.Read(ref _speechVersion))
+            {
+                StopSpeechRecognizer();
+                return;
+            }
 
             OnStatusChanged?.Invoke("Offline speech engine listening continuously...");
         }
         catch (Exception ex)
         {
-            OnStatusChanged?.Invoke($"Speech error: {ex.Message}");
+            try { localRecognizer?.Dispose(); } catch { }
+            if (ReferenceEquals(_speechRecognizer, localRecognizer)) _speechRecognizer = null;
+            if (!_isDisposed && version == System.Threading.Volatile.Read(ref _speechVersion))
+            {
+                OnStatusChanged?.Invoke($"Speech error: {ex.Message}");
+            }
         }
     }
 
@@ -219,10 +281,11 @@ public class MicManager
         SpeechContinuousRecognitionSession sender,
         SpeechContinuousRecognitionCompletedEventArgs args)
     {
-        if (!IsDetectionEnabled || _speechRecognizer == null) return;
+        if (_isDisposed || !IsDetectionEnabled || _speechRecognizer == null) return;
         try
         {
             await Task.Delay(250);
+            if (_isDisposed || !IsDetectionEnabled || _speechRecognizer == null) return;
             await _speechRecognizer.ContinuousRecognitionSession
                 .StartAsync(SpeechContinuousRecognitionMode.Default);
         }
@@ -259,6 +322,7 @@ public class MicManager
 
     public void StopAudioGraph()
     {
+        System.Threading.Interlocked.Increment(ref _audioGraphVersion);
         if (_audioGraph != null)
         {
             _audioGraph.QuantumStarted -= AudioGraph_QuantumStarted;
@@ -272,13 +336,34 @@ public class MicManager
         _audioGraph = null;
     }
 
+    public void StopSpeechRecognizer()
+    {
+        System.Threading.Interlocked.Increment(ref _speechVersion);
+        var recognizer = _speechRecognizer;
+        _speechRecognizer = null;
+        if (recognizer != null)
+        {
+            try
+            {
+                recognizer.ContinuousRecognitionSession.ResultGenerated -= ContinuousRecognitionSession_ResultGenerated;
+                recognizer.ContinuousRecognitionSession.Completed -= ContinuousRecognitionSession_Completed;
+                _ = recognizer.ContinuousRecognitionSession.CancelAsync();
+            }
+            catch { }
+            try { recognizer.Dispose(); } catch { }
+        }
+    }
+
     public void Dispose()
     {
+        if (_isDisposed) return;
+        _isDisposed = true;
+        IsDetectionEnabled = false;
+
         try
         {
             StopAudioGraph();
-            _ = _speechRecognizer?.ContinuousRecognitionSession?.StopAsync();
-            _speechRecognizer?.Dispose();
+            StopSpeechRecognizer();
         }
         catch { }
     }

@@ -10,6 +10,8 @@
     <ScrollViewer Padding="20" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto">
         <StackPanel Spacing="16" MinWidth="1050">
 
+            <TextBlock Text="Timesheet" FontSize="28" FontWeight="Bold"/>
+
             <!-- 1. Universal Top Live Tracker Bar -->
             <local:ActiveTrackerBar x:Name="TopTrackerBar" HorizontalAlignment="Stretch"/>
 
@@ -117,20 +119,19 @@
                                     <TextBlock Text="{Binding ClientNameSubtitle}" FontSize="10" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center"/>
                                 </StackPanel>
 
-                                <!-- Tag & Billable $ Icons -->
-                                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-                                    <FontIcon Glyph="&#xE8EC;" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
-                                    <FontIcon Glyph="&#xE8C7;" FontSize="11" Foreground="#107C41" Visibility="{Binding BillableIconVisibility}"/>
+                                <!-- Billable $ Icon -->
+                                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center" HorizontalAlignment="Center">
+                                    <FontIcon Glyph="&#xE8C7;" FontSize="11" Foreground="#107C41" Visibility="{Binding BillableIconVisibility}" ToolTipService.ToolTip="Billable"/>
                                 </StackPanel>
 
                                 <!-- 7 Daily Hour Cells -->
-                                <TextBox Grid.Column="2" Text="{Binding Day0Text, Mode=TwoWay}" Tag="0" LostFocus="Cell_LostFocus" Width="70" TextAlignment="Center" FontSize="11" FontFamily="Segoe UI Variable Display" Typography.NumeralAlignment="Tabular"/>
-                                <TextBox Grid.Column="3" Text="{Binding Day1Text, Mode=TwoWay}" Tag="1" LostFocus="Cell_LostFocus" Width="70" TextAlignment="Center" FontSize="11" FontFamily="Segoe UI Variable Display" Typography.NumeralAlignment="Tabular"/>
-                                <TextBox Grid.Column="4" Text="{Binding Day2Text, Mode=TwoWay}" Tag="2" LostFocus="Cell_LostFocus" Width="70" TextAlignment="Center" FontSize="11" FontFamily="Segoe UI Variable Display" Typography.NumeralAlignment="Tabular"/>
-                                <TextBox Grid.Column="5" Text="{Binding Day3Text, Mode=TwoWay}" Tag="3" LostFocus="Cell_LostFocus" Width="70" TextAlignment="Center" FontSize="11" FontFamily="Segoe UI Variable Display" Typography.NumeralAlignment="Tabular"/>
-                                <TextBox Grid.Column="6" Text="{Binding Day4Text, Mode=TwoWay}" Tag="4" LostFocus="Cell_LostFocus" Width="70" TextAlignment="Center" FontSize="11" FontFamily="Segoe UI Variable Display" Typography.NumeralAlignment="Tabular"/>
-                                <TextBox Grid.Column="7" Text="{Binding Day5Text, Mode=TwoWay}" Tag="5" LostFocus="Cell_LostFocus" Width="70" TextAlignment="Center" FontSize="11" FontFamily="Segoe UI Variable Display" Typography.NumeralAlignment="Tabular"/>
-                                <TextBox Grid.Column="8" Text="{Binding Day6Text, Mode=TwoWay}" Tag="6" LostFocus="Cell_LostFocus" Width="70" TextAlignment="Center" FontSize="11" FontFamily="Segoe UI Variable Display" Typography.NumeralAlignment="Tabular"/>
+                                <TextBox Grid.Column="2" Text="{Binding Day0Text, Mode=TwoWay}" Tag="0" GotFocus="Cell_GotFocus" LostFocus="Cell_LostFocus" Width="70" TextAlignment="Center" FontSize="11" FontFamily="Segoe UI Variable Display" Typography.NumeralAlignment="Tabular"/>
+                                <TextBox Grid.Column="3" Text="{Binding Day1Text, Mode=TwoWay}" Tag="1" GotFocus="Cell_GotFocus" LostFocus="Cell_LostFocus" Width="70" TextAlignment="Center" FontSize="11" FontFamily="Segoe UI Variable Display" Typography.NumeralAlignment="Tabular"/>
+                                <TextBox Grid.Column="4" Text="{Binding Day2Text, Mode=TwoWay}" Tag="2" GotFocus="Cell_GotFocus" LostFocus="Cell_LostFocus" Width="70" TextAlignment="Center" FontSize="11" FontFamily="Segoe UI Variable Display" Typography.NumeralAlignment="Tabular"/>
+                                <TextBox Grid.Column="5" Text="{Binding Day3Text, Mode=TwoWay}" Tag="3" GotFocus="Cell_GotFocus" LostFocus="Cell_LostFocus" Width="70" TextAlignment="Center" FontSize="11" FontFamily="Segoe UI Variable Display" Typography.NumeralAlignment="Tabular"/>
+                                <TextBox Grid.Column="6" Text="{Binding Day4Text, Mode=TwoWay}" Tag="4" GotFocus="Cell_GotFocus" LostFocus="Cell_LostFocus" Width="70" TextAlignment="Center" FontSize="11" FontFamily="Segoe UI Variable Display" Typography.NumeralAlignment="Tabular"/>
+                                <TextBox Grid.Column="7" Text="{Binding Day5Text, Mode=TwoWay}" Tag="5" GotFocus="Cell_GotFocus" LostFocus="Cell_LostFocus" Width="70" TextAlignment="Center" FontSize="11" FontFamily="Segoe UI Variable Display" Typography.NumeralAlignment="Tabular"/>
+                                <TextBox Grid.Column="8" Text="{Binding Day6Text, Mode=TwoWay}" Tag="6" GotFocus="Cell_GotFocus" LostFocus="Cell_LostFocus" Width="70" TextAlignment="Center" FontSize="11" FontFamily="Segoe UI Variable Display" Typography.NumeralAlignment="Tabular"/>
 
                                 <!-- Row Total -->
                                 <TextBlock Grid.Column="9" Text="{Binding FormattedRowTotal}" FontWeight="Bold" FontSize="12" HorizontalAlignment="Right" VerticalAlignment="Center" FontFamily="Segoe UI Variable Display" Typography.NumeralAlignment="Tabular"/>

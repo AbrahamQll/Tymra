@@ -16,7 +16,8 @@ public record InvoiceData(
     IReadOnlyList<TimeEntry> LineItems,
     RoundingRule Rule = RoundingRule.RoundUp,
     int RoundingIntervalMinutes = 15,
-    decimal TaxRatePercent = 0.0m
+    decimal TaxRatePercent = 0.0m,
+    string CurrencySymbol = "$"
 );
 
 public static class InvoiceExporter
@@ -24,6 +25,7 @@ public static class InvoiceExporter
     public static string GenerateHtmlInvoice(InvoiceData invoice)
     {
         var sb = new StringBuilder();
+        string currencyEscaped = System.Net.WebUtility.HtmlEncode(string.IsNullOrWhiteSpace(invoice.CurrencySymbol) ? "$" : invoice.CurrencySymbol);
 
         decimal subtotal = 0.00m;
         var lineItemHtml = new StringBuilder();
@@ -40,12 +42,16 @@ public static class InvoiceExporter
             string projectNameEscaped = System.Net.WebUtility.HtmlEncode(entry.ProjectName);
             string taskNameEscaped = System.Net.WebUtility.HtmlEncode(entry.TaskName);
 
+            string hoursStr = hours.ToString("F2", System.Globalization.CultureInfo.InvariantCulture);
+            string rateStr = entry.HourlyRate.ToString("F2", System.Globalization.CultureInfo.InvariantCulture);
+            string lineTotalStr = lineTotal.ToString("F2", System.Globalization.CultureInfo.InvariantCulture);
+
             lineItemHtml.Append($$"""
                 <tr>
                     <td><strong>{{projectNameEscaped}}</strong> - {{taskNameEscaped}}</td>
-                    <td class="text-right">{{hours:F2}} hrs</td>
-                    <td class="text-right">${{entry.HourlyRate:F2}}</td>
-                    <td class="text-right">${{lineTotal:F2}}</td>
+                    <td class="text-right">{{hoursStr}} hrs</td>
+                    <td class="text-right">{{currencyEscaped}}{{rateStr}}</td>
+                    <td class="text-right">{{currencyEscaped}}{{lineTotalStr}}</td>
                 </tr>
                 """);
         }
@@ -53,11 +59,16 @@ public static class InvoiceExporter
         decimal taxAmount = Math.Round(subtotal * (invoice.TaxRatePercent / 100.0m), 2);
         decimal grandTotal = subtotal + taxAmount;
 
+        string subtotalStr = subtotal.ToString("F2", System.Globalization.CultureInfo.InvariantCulture);
+        string taxRateStr = invoice.TaxRatePercent.ToString("F1", System.Globalization.CultureInfo.InvariantCulture);
+        string taxAmountStr = taxAmount.ToString("F2", System.Globalization.CultureInfo.InvariantCulture);
+        string grandTotalStr = grandTotal.ToString("F2", System.Globalization.CultureInfo.InvariantCulture);
+
         string invNumberEscaped = System.Net.WebUtility.HtmlEncode(invoice.InvoiceNumber);
         string providerNameEscaped = System.Net.WebUtility.HtmlEncode(invoice.ProviderName);
-        string providerAddressEscaped = System.Net.WebUtility.HtmlEncode(invoice.ProviderAddress).Replace("\n", "<br>");
+        string providerAddressEscaped = System.Net.WebUtility.HtmlEncode(invoice.ProviderAddress ?? "").Replace("\n", "<br>");
         string clientNameEscaped = System.Net.WebUtility.HtmlEncode(invoice.ClientName);
-        string clientAddressEscaped = System.Net.WebUtility.HtmlEncode(invoice.ClientAddress).Replace("\n", "<br>");
+        string clientAddressEscaped = System.Net.WebUtility.HtmlEncode(invoice.ClientAddress ?? "").Replace("\n", "<br>");
 
         sb.Append($$"""
             <!DOCTYPE html>
@@ -123,15 +134,15 @@ public static class InvoiceExporter
                 <div class="totals-box">
                     <div class="totals-row">
                         <span>Subtotal:</span>
-                        <span>${{subtotal:F2}}</span>
+                        <span>{{currencyEscaped}}{{subtotalStr}}</span>
                     </div>
                     <div class="totals-row">
-                        <span>Tax ({{invoice.TaxRatePercent:F1}}%):</span>
-                        <span>${{taxAmount:F2}}</span>
+                        <span>Tax ({{taxRateStr}}%):</span>
+                        <span>{{currencyEscaped}}{{taxAmountStr}}</span>
                     </div>
                     <div class="totals-row grand-total">
                         <span>Total Due:</span>
-                        <span>${{grandTotal:F2}}</span>
+                        <span>{{currencyEscaped}}{{grandTotalStr}}</span>
                     </div>
                 </div>
             </body>

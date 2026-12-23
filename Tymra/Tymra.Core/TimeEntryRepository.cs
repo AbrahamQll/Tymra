@@ -12,15 +12,14 @@ public class TimeEntryRepository
         var builder = new SqliteConnectionStringBuilder
         {
             DataSource = dbPath,
-            Mode = SqliteOpenMode.ReadWrite
+            Mode = SqliteOpenMode.ReadWriteCreate
         };
         _connectionString = builder.ConnectionString;
     }
 
     public long Create(TimeEntry entry)
     {
-        using var connection = new SqliteConnection(_connectionString);
-        connection.Open();
+        using var connection = DatabaseInitializer.OpenConnection(_connectionString);
 
         using var cmd = connection.CreateCommand();
         cmd.CommandText = """
@@ -41,8 +40,7 @@ public class TimeEntryRepository
 
     public void StopTimer(long id, long endTimestampUnix)
     {
-        using var connection = new SqliteConnection(_connectionString);
-        connection.Open();
+        using var connection = DatabaseInitializer.OpenConnection(_connectionString);
 
         using var cmd = connection.CreateCommand();
         cmd.CommandText = """
@@ -59,8 +57,7 @@ public class TimeEntryRepository
 
     public IReadOnlyList<TimeEntry> GetEntriesByRange(long startUnix, long endUnix)
     {
-        using var connection = new SqliteConnection(_connectionString);
-        connection.Open();
+        using var connection = DatabaseInitializer.OpenConnection(_connectionString);
 
         using var cmd = connection.CreateCommand();
         cmd.CommandText = """

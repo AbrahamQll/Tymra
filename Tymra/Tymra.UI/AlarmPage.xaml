@@ -87,7 +87,7 @@
 
                                         <TextBox Text="{Binding Title, Mode=TwoWay}" Tag="{Binding Id}" LostFocus="TitleTextBox_LostFocus" FontWeight="Bold" FontSize="16" BorderThickness="0" Background="Transparent" VerticalAlignment="Center"/>
 
-                                        <Button Grid.Column="1" Tag="{Binding Id}" Click="DeleteAlarm_Click" Width="28" Height="28" Padding="0" CornerRadius="14" HorizontalContentAlignment="Center" VerticalContentAlignment="Center" Margin="0,0,8,0">
+                                        <Button Grid.Column="1" Tag="{Binding Id}" Click="DeleteAlarm_Click" Width="28" Height="28" Padding="0" CornerRadius="14" HorizontalContentAlignment="Center" VerticalContentAlignment="Center" Margin="0,0,8,0" AutomationProperties.Name="Delete alarm" ToolTipService.ToolTip="Delete alarm">
                                             <FontIcon Glyph="&#xE74D;" FontSize="11"/>
                                         </Button>
 
@@ -110,7 +110,7 @@
                                                         <Flyout>
                                                             <StackPanel Spacing="8">
                                                                 <TextBlock Text="Set Hour (0-23):" FontWeight="SemiBold"/>
-                                                                <TextBox Text="{Binding Hours, Mode=TwoWay}" KeyDown="DirectInput_KeyDown" InputScope="Number" Width="100"/>
+                                                                <TextBox Text="{Binding Hours, Mode=TwoWay}" Tag="Hours" KeyDown="DirectInput_KeyDown" InputScope="Number" Width="100"/>
                                                                 <Button Content="Set" Tag="{Binding Id}" Click="DirectSetHours_Click" Style="{StaticResource AccentButtonStyle}"/>
                                                             </StackPanel>
                                                         </Flyout>
@@ -134,7 +134,7 @@
                                                         <Flyout>
                                                             <StackPanel Spacing="8">
                                                                 <TextBlock Text="Set Minute (0-59):" FontWeight="SemiBold"/>
-                                                                <TextBox Text="{Binding Minutes, Mode=TwoWay}" KeyDown="DirectInput_KeyDown" InputScope="Number" Width="100"/>
+                                                                <TextBox Text="{Binding Minutes, Mode=TwoWay}" Tag="Minutes" KeyDown="DirectInput_KeyDown" InputScope="Number" Width="100"/>
                                                                 <Button Content="Set" Tag="{Binding Id}" Click="DirectSetMinutes_Click" Style="{StaticResource AccentButtonStyle}"/>
                                                             </StackPanel>
                                                         </Flyout>
@@ -142,6 +142,31 @@
                                                     <TextBlock Text="{Binding MinutesDisplay}" FontSize="28" FontWeight="Bold" Foreground="{Binding AccentTextBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" FontFamily="Segoe UI Variable Display" Typography.NumeralAlignment="Tabular"/>
                                                 </Border>
                                                 <RepeatButton Tag="{Binding Id}" Click="DecMinutes_Click" Delay="300" Interval="50" Width="64" Height="24" Padding="0" CornerRadius="4" HorizontalContentAlignment="Center" VerticalContentAlignment="Center">
+                                                    <FontIcon Glyph="&#xE70D;" FontSize="10"/>
+                                                </RepeatButton>
+                                            </StackPanel>
+
+                                            <!-- Formatted AM/PM Indicator Tag -->
+                                            <TextBlock Text=":" FontSize="28" FontWeight="Bold" VerticalAlignment="Center" Margin="0,-4,0,0" Foreground="{Binding AccentTextBrush}"/>
+
+                                            <!-- Seconds Pod -->
+                                            <StackPanel Width="64" Spacing="2">
+                                                <RepeatButton Tag="{Binding Id}" Click="IncSeconds_Click" Delay="300" Interval="50" Width="64" Height="24" Padding="0" CornerRadius="4" HorizontalContentAlignment="Center" VerticalContentAlignment="Center">
+                                                    <FontIcon Glyph="&#xE70E;" FontSize="10"/>
+                                                </RepeatButton>
+                                                <Border Tag="{Binding Id}" Background="{ThemeResource LayerOnMicaBaseAltFillColorSecondaryBrush}" CornerRadius="8" Height="50" PointerWheelChanged="SecondsPod_PointerWheelChanged" Tapped="Pod_Tapped">
+                                                    <FlyoutBase.AttachedFlyout>
+                                                        <Flyout>
+                                                            <StackPanel Spacing="8">
+                                                                <TextBlock Text="Set Seconds (0-59):" FontWeight="SemiBold"/>
+                                                                <TextBox Text="{Binding Seconds, Mode=TwoWay}" Tag="Seconds" KeyDown="DirectInput_KeyDown" InputScope="Number" Width="100"/>
+                                                                <Button Content="Set" Tag="{Binding Id}" Click="DirectSetSeconds_Click" Style="{StaticResource AccentButtonStyle}"/>
+                                                            </StackPanel>
+                                                        </Flyout>
+                                                    </FlyoutBase.AttachedFlyout>
+                                                    <TextBlock Text="{Binding SecondsDisplay}" FontSize="28" FontWeight="Bold" Foreground="{Binding AccentTextBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" FontFamily="Segoe UI Variable Display" Typography.NumeralAlignment="Tabular"/>
+                                                </Border>
+                                                <RepeatButton Tag="{Binding Id}" Click="DecSeconds_Click" Delay="300" Interval="50" Width="64" Height="24" Padding="0" CornerRadius="4" HorizontalContentAlignment="Center" VerticalContentAlignment="Center">
                                                     <FontIcon Glyph="&#xE70D;" FontSize="10"/>
                                                 </RepeatButton>
                                             </StackPanel>
@@ -182,7 +207,7 @@
 
                                     <!-- Ringing State Actions (Snooze & Dismiss) -->
                                     <StackPanel Grid.Row="4" Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center" Visibility="{Binding RingingActionsVisibility}">
-                                        <Button Tag="{Binding Id}" Click="SnoozeAlarm_Click" Style="{StaticResource AccentButtonStyle}" Content="Snooze (+10m)" FontSize="12" Padding="12,6" CornerRadius="14"/>
+                                        <Button Tag="{Binding Id}" Click="SnoozeAlarm_Click" Style="{StaticResource AccentButtonStyle}" Content="{Binding SnoozeButtonText}" FontSize="12" Padding="12,6" CornerRadius="14"/>
                                         <Button Tag="{Binding Id}" Click="DismissAlarm_Click" Background="#FF334B" Foreground="White" Content="Dismiss" FontSize="12" Padding="12,6" CornerRadius="14"/>
                                     </StackPanel>
 
@@ -229,7 +254,9 @@
                 HorizontalContentAlignment="Center" 
                 VerticalContentAlignment="Center"
                 Shadow="{StaticResource FabShadow}"
-                Translation="0,0,16">
+                Translation="0,0,16"
+                AutomationProperties.Name="Add alarm"
+                ToolTipService.ToolTip="Add Alarm">
             <FontIcon Glyph="&#xE710;" FontSize="20"/>
         </Button>
     </Grid>

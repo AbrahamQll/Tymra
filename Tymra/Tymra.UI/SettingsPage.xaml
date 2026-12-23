@@ -38,7 +38,6 @@
                         <ComboBoxItem Content="Studio Minimal Light (Clean Daylight)"/>
                     </ComboBox>
                 </StackPanel>
-
                 <!-- Color Mode Selector (Dark / Light / System) -->
                 <StackPanel Grid.Row="2" Spacing="6">
                     <TextBlock Text="Application Color Mode" FontSize="13" FontWeight="Medium"/>
@@ -47,7 +46,126 @@
                         <ComboBoxItem Content="Always Dark Mode"/>
                         <ComboBoxItem Content="Always Light Mode"/>
                     </ComboBox>
+                    <TextBlock x:Name="ColorModeOverrideHint" Text="Overridden by the selected solid theme." FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Visibility="Collapsed"/>
                 </StackPanel>
+            </Grid>
+
+            <!-- Alert & Notification Preferences Card -->
+            <Grid Padding="20" Background="{ThemeResource LayerOnMicaBaseAltFillColorDefaultBrush}" CornerRadius="12" BorderThickness="1" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" RowSpacing="16">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
+
+                <StackPanel Grid.Row="0" Spacing="4">
+                    <TextBlock Text="Alert &amp; Notification Rules" FontSize="18" FontWeight="SemiBold"/>
+                    <TextBlock Text="Configure window flashing and missed alarm behavior when waking or booting up." FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                </StackPanel>
+
+                <!-- Flash Screen Toggle -->
+                <Grid Grid.Row="1">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Spacing="2">
+                        <TextBlock Text="Flash Window &amp; Taskbar on Alerts" FontSize="13" FontWeight="Medium"/>
+                        <TextBlock Text="Visually flashes the taskbar and app window when an alarm or timer goes off." FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                    </StackPanel>
+                    <ToggleSwitch x:Name="FlashScreenToggle" Grid.Column="1" Toggled="FlashScreenToggle_Toggled" OnContent="On" OffContent="Off"/>
+                </Grid>
+
+                <!-- Notify Missed Alerts Toggle -->
+                <Grid Grid.Row="2">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Spacing="2">
+                        <TextBlock Text="Notify on Missed Alarms &amp; Timers" FontSize="13" FontWeight="Medium"/>
+                        <TextBlock Text="Shows an informational notification if an alarm or timer completed while Tymra was closed." FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                    </StackPanel>
+                    <ToggleSwitch x:Name="NotifyMissedToggle" Grid.Column="1" Toggled="NotifyMissedToggle_Toggled" OnContent="On" OffContent="Off"/>
+                </Grid>
+
+                <!-- Active Ring Grace Window -->
+                <StackPanel Grid.Row="3" Spacing="6">
+                    <TextBlock Text="Active Ring Grace on Startup" FontSize="13" FontWeight="Medium"/>
+                    <TextBlock Text="If opened within this window, the alarm/timer still rings loudly." FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                    <ComboBox x:Name="ActiveGraceComboBox" SelectionChanged="ActiveGraceComboBox_SelectionChanged" HorizontalAlignment="Stretch">
+                        <ComboBoxItem Content="30 seconds"/>
+                        <ComboBoxItem Content="1 minute"/>
+                        <ComboBoxItem Content="2 minutes (Recommended)"/>
+                        <ComboBoxItem Content="5 minutes"/>
+                    </ComboBox>
+                </StackPanel>
+
+                <!-- Missed Alert Window -->
+                <StackPanel Grid.Row="4" Spacing="6">
+                    <TextBlock Text="Missed Alert Horizon" FontSize="13" FontWeight="Medium"/>
+                    <TextBlock Text="Maximum lateness to show an informational missed alert toast." FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                    <ComboBox x:Name="MissedGraceComboBox" SelectionChanged="MissedGraceComboBox_SelectionChanged" HorizontalAlignment="Stretch">
+                        <ComboBoxItem Content="5 minutes"/>
+                        <ComboBoxItem Content="15 minutes"/>
+                        <ComboBoxItem Content="30 minutes (Recommended)"/>
+                        <ComboBoxItem Content="1 hour"/>
+                    </ComboBox>
+                </StackPanel>
+            </Grid>
+
+            <!-- Diagnostics & Instrumentation Card (5 Levels) -->
+            <Grid Padding="20" Background="{ThemeResource LayerOnMicaBaseAltFillColorDefaultBrush}" CornerRadius="12" BorderThickness="1" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" RowSpacing="16">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
+
+                <StackPanel Grid.Row="0" Spacing="4">
+                    <TextBlock Text="Diagnostics &amp; Deep Logging" FontSize="18" FontWeight="SemiBold"/>
+                    <TextBlock Text="Control runtime telemetry and multi-process lifecycle logs for troubleshooting." FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                </StackPanel>
+
+                <!-- Enable / Disable Master Toggle -->
+                <Grid Grid.Row="1">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Spacing="2">
+                        <TextBlock Text="Enable Diagnostic Logging" FontSize="13" FontWeight="Medium"/>
+                        <TextBlock Text="Writes detailed activity to disk and Visual Studio output." FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                    </StackPanel>
+                    <ToggleSwitch x:Name="LoggingToggle" Grid.Column="1" Toggled="LoggingToggle_Toggled" OnContent="On" OffContent="Off"/>
+                </Grid>
+
+                <!-- 5-Level Granularity Selector -->
+                <StackPanel Grid.Row="2" x:Name="LogLevelPanel" Spacing="6">
+                    <TextBlock Text="Diagnostic Verbosity Level" FontSize="13" FontWeight="Medium"/>
+                    <ComboBox x:Name="LogLevelComboBox" SelectionChanged="LogLevelComboBox_SelectionChanged" HorizontalAlignment="Stretch">
+                        <ComboBoxItem Content="Level 1 - Critical Errors Only"/>
+                        <ComboBoxItem Content="Level 2 - Warnings &amp; Errors"/>
+                        <ComboBoxItem Content="Level 3 - Informational Events (Normal)"/>
+                        <ComboBoxItem Content="Level 4 - Verbose Debugging (State &amp; SQLite)"/>
+                        <ComboBoxItem Content="Level 5 - Heavy Trace / Tick-by-Tick Diagnostics"/>
+                    </ComboBox>
+                </StackPanel>
+
+                <!-- Log File Actions -->
+                <Grid Grid.Row="3" ColumnSpacing="12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <TextBlock x:Name="LogPathTextBlock" Text="Log File: tymra_diagnostics.log" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                    <Button Grid.Column="1" Content="Open Log File" Click="OpenLogButton_Click"/>
+                    <Button Grid.Column="2" Content="Clear Logs" Click="ClearLogButton_Click"/>
+                </Grid>
             </Grid>
 
             <!-- Memory & Persistence Info Card -->

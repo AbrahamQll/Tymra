@@ -109,6 +109,17 @@ public class MultiStopwatchEngine
         }
     }
 
+    public void SetName(Guid id, string name)
+    {
+        lock (_lock)
+        {
+            if (_instances.TryGetValue(id, out var sw) && !string.IsNullOrWhiteSpace(name))
+            {
+                sw.Name = name.Trim();
+            }
+        }
+    }
+
     public void SetMetadata(Guid id, string key, string value)
     {
         lock (_lock)

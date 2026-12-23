@@ -12,15 +12,14 @@ public class AppSettingsRepository
         var builder = new SqliteConnectionStringBuilder
         {
             DataSource = dbPath,
-            Mode = SqliteOpenMode.ReadWrite
+            Mode = SqliteOpenMode.ReadWriteCreate
         };
         _connectionString = builder.ConnectionString;
     }
 
     public void SetSetting(string key, string value)
     {
-        using var connection = new SqliteConnection(_connectionString);
-        connection.Open();
+        using var connection = DatabaseInitializer.OpenConnection(_connectionString);
 
         using var cmd = connection.CreateCommand();
         cmd.CommandText = """
@@ -37,15 +36,14 @@ public class AppSettingsRepository
 
     public string GetSetting(string key, string defaultValue = "")
     {
-        using var connection = new SqliteConnection(_connectionString);
-        connection.Open();
+        using var connection = DatabaseInitializer.OpenConnection(_connectionString);
 
         using var cmd = connection.CreateCommand();
         cmd.CommandText = "SELECT Value FROM AppSettings WHERE Key = @key;";
         cmd.Parameters.AddWithValue("@key", key);
 
         var result = cmd.ExecuteScalar();
-        return result != null ? result.ToString() ?? defaultValue : defaultValue;
+        return (result != null && result != DBNull.Value) ? result.ToString() ?? defaultValue : defaultValue;
     }
 
     public int GetIntSetting(string key, int defaultValue = 0)

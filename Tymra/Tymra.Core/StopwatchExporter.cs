@@ -10,7 +10,7 @@ public static class StopwatchExporter
     public static string ExportToCsv(StopwatchSessionItem session)
     {
         var sb = new StringBuilder();
-        sb.AppendLine($"# Session: {session.Name}");
+        sb.AppendLine($"# Session: {EscapeCsv(session.Name)}");
         foreach (var kvp in session.Metadata)
         {
             sb.AppendLine($"# {EscapeCsv(kvp.Key)}: {EscapeCsv(kvp.Value)}");
@@ -20,8 +20,8 @@ public static class StopwatchExporter
         foreach (var lap in session.Laps)
         {
             sb.Append(lap.LapNumber).Append(',');
-            sb.Append(lap.LapDuration.TotalSeconds.ToString("F3")).Append(',');
-            sb.Append(lap.TotalDuration.TotalSeconds.ToString("F3")).Append(',');
+            sb.Append(lap.LapDuration.TotalSeconds.ToString("F3", System.Globalization.CultureInfo.InvariantCulture)).Append(',');
+            sb.Append(lap.TotalDuration.TotalSeconds.ToString("F3", System.Globalization.CultureInfo.InvariantCulture)).Append(',');
             sb.Append(lap.IsFastest ? "Yes" : "No").Append(',');
             sb.AppendLine(lap.IsSlowest ? "Yes" : "No");
         }
@@ -38,7 +38,8 @@ public static class StopwatchExporter
     public static string ExportToTcx(StopwatchSessionItem session)
     {
         var sb = new StringBuilder();
-        string startTimeIso = DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ");
+        DateTime activityStart = DateTime.UtcNow - session.TotalElapsed;
+        string startTimeIso = activityStart.ToString("yyyy-MM-ddTHH:mm:ssZ");
 
         sb.AppendLine("<?xml version=\"1.0\" encoding=\"UTF-8\"?>");
         sb.AppendLine("<TrainingCenterDatabase xmlns=\"http://www.garmin.com/xmlschemas/TrainingCenterDatabase/v2\">");
@@ -46,13 +47,17 @@ public static class StopwatchExporter
         sb.AppendLine("    <Activity Sport=\"Other\">");
         sb.AppendLine($"      <Id>{startTimeIso}</Id>");
 
+        DateTime lapCursor = activityStart;
         foreach (var lap in session.Laps)
         {
-            sb.AppendLine($"      <Lap StartTime=\"{startTimeIso}\">");
-            sb.AppendLine($"        <TotalTimeSeconds>{lap.LapDuration.TotalSeconds:F3}</TotalTimeSeconds>");
+            string lapStartIso = lapCursor.ToString("yyyy-MM-ddTHH:mm:ssZ");
+            sb.AppendLine($"      <Lap StartTime=\"{lapStartIso}\">");
+            string durationSec = lap.LapDuration.TotalSeconds.ToString("F3", System.Globalization.CultureInfo.InvariantCulture);
+            sb.AppendLine($"        <TotalTimeSeconds>{durationSec}</TotalTimeSeconds>");
             sb.AppendLine("        <Intensity>Active</Intensity>");
             sb.AppendLine("        <TriggerMethod>Manual</TriggerMethod>");
             sb.AppendLine("      </Lap>");
+            lapCursor += lap.LapDuration;
         }
 
         sb.AppendLine("    </Activity>");
@@ -84,21 +89,24 @@ public static class StopwatchExporter
             double pct = Math.Clamp((lap.LapDuration.TotalSeconds / maxLapSeconds) * 100.0, 5.0, 100.0);
             string color = lap.IsFastest ? "#107c41" : (lap.IsSlowest ? "#d13438" : "#0078d4");
 
+            string pctStr = pct.ToString("F1", System.Globalization.CultureInfo.InvariantCulture);
+            string secStr = lap.LapDuration.TotalSeconds.ToString("F2", System.Globalization.CultureInfo.InvariantCulture);
+
             chartBars.Append($$"""
-                <div style="display:flex; align-items:center; margin:4px 0;">
-                    <span style="width:60px; font-size:12px;">Lap {{lap.LapNumber}}</span>
-                    <div style="width:{{pct:F1}}%; height:20px; background:{{color}}; border-radius:4px; transition:width 0.3s;"></div>
-                    <span style="margin-left:8px; font-size:12px; font-weight:bold;">{{lap.LapDuration.TotalSeconds:F2}}s</span>
-                </div>
-                """);
+    <div style="display:flex; align-items:center; margin:4px 0;">
+        <span style="width:60px; font-size:12px;">Lap {{lap.LapNumber}}</span>
+        <div style="width:{{pctStr}}%; height:20px; background:{{color}}; border-radius:4px; transition:width 0.3s;"></div>
+        <span style="margin-left:8px; font-size:12px; font-weight:bold;">{{secStr}}s</span>
+    </div>
+    """);
 
             string highlightClass = lap.IsFastest ? "fastest" : (lap.IsSlowest ? "slowest" : "");
 
             lapRows.Append($$"""
                 <tr class="{{highlightClass}}">
                     <td>Lap {{lap.LapNumber}}</td>
-                    <td>{{lap.LapDuration:hh\:mm\:ss\.ff}}</td>
-                    <td>{{lap.TotalDuration:hh\:mm\:ss\.ff}}</td>
+                    <td>{{FormatDuration(lap.LapDuration)}}</td>
+                    <td>{{FormatDuration(lap.TotalDuration)}}</td>
                 </tr>
                 """);
         }
@@ -123,7 +131,7 @@ public static class StopwatchExporter
             <body>
                 <div class="header">
                     <h2>Stopwatch Report: {{System.Net.WebUtility.HtmlEncode(session.Name)}}</h2>
-                    <div>Total Duration: <strong>{{session.TotalElapsed:hh\:mm\:ss\.ff}}</strong></div>
+                    <div>Total Duration: <strong>{{FormatDuration(session.TotalElapsed)}}</strong></div>
                 </div>
 
                 <div class="metadata">
@@ -154,10 +162,10 @@ public static class StopwatchExporter
             """;
     }
 
-    private static string EscapeCsv(string val)
+    private static string FormatDuration(TimeSpan span)
     {
-        if (string.IsNullOrEmpty(val)) return "";
-        if (val.Contains(',') || val.Contains('"')) return $"\"{val.Replace("\"", "\"\"")}\"";
-        return val;
+        return $"{(int)span.TotalHours:D2}:{span.Minutes:D2}:{span.Seconds:D2}.{span.Milliseconds / 10:D2}";
     }
+
+    private static string EscapeCsv(string val) => CsvExporter.EscapeCsvField(val);
 }

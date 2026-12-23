@@ -14,15 +14,14 @@ public class PipelinePersistenceRepository
         var builder = new SqliteConnectionStringBuilder
         {
             DataSource = dbPath,
-            Mode = SqliteOpenMode.ReadWrite
+            Mode = SqliteOpenMode.ReadWriteCreate
         };
         _connectionString = builder.ConnectionString;
     }
 
     public void SaveNode(PipelineNodeItem node, long lastUpdatedUnix)
     {
-        using var connection = new SqliteConnection(_connectionString);
-        connection.Open();
+        using var connection = DatabaseInitializer.OpenConnection(_connectionString);
 
         using var cmd = connection.CreateCommand();
         cmd.CommandText = """
@@ -56,30 +55,29 @@ public class PipelinePersistenceRepository
         cmd.ExecuteNonQuery();
     }
 
-    public void UpdateNodePosition(Guid id, double posX, double posY, long lastUpdatedUnix)
+    public void UpdateNodePosition(Guid id, double posX, double posY, long lastUpdatedUnix = 0)
     {
-        using var connection = new SqliteConnection(_connectionString);
-        connection.Open();
+        using var connection = DatabaseInitializer.OpenConnection(_connectionString);
 
+        // Intentionally do NOT overwrite LastUpdatedUnix here: dragging a running node
+        // must not reset the elapsed time baseline used for offline catch-up on restart.
         using var cmd = connection.CreateCommand();
         cmd.CommandText = """
             UPDATE PipelineNodes 
-            SET PositionX = @posX, PositionY = @posY, LastUpdatedUnix = @lastUpdatedUnix 
+            SET PositionX = @posX, PositionY = @posY 
             WHERE Id = @id;
             """;
 
         cmd.Parameters.AddWithValue("@id", id.ToString());
         cmd.Parameters.AddWithValue("@posX", posX);
         cmd.Parameters.AddWithValue("@posY", posY);
-        cmd.Parameters.AddWithValue("@lastUpdatedUnix", lastUpdatedUnix);
 
         cmd.ExecuteNonQuery();
     }
 
     public void SaveConnection(Guid sourceId, Guid targetId)
     {
-        using var connection = new SqliteConnection(_connectionString);
-        connection.Open();
+        using var connection = DatabaseInitializer.OpenConnection(_connectionString);
 
         using var cmd = connection.CreateCommand();
         cmd.CommandText = """
@@ -95,8 +93,7 @@ public class PipelinePersistenceRepository
 
     public void DeleteConnection(Guid sourceId, Guid targetId)
     {
-        using var connection = new SqliteConnection(_connectionString);
-        connection.Open();
+        using var connection = DatabaseInitializer.OpenConnection(_connectionString);
 
         using var cmd = connection.CreateCommand();
         cmd.CommandText = """
@@ -112,8 +109,7 @@ public class PipelinePersistenceRepository
 
     public void DeleteNode(Guid id)
     {
-        using var connection = new SqliteConnection(_connectionString);
-        connection.Open();
+        using var connection = DatabaseInitializer.OpenConnection(_connectionString);
 
         using var transaction = connection.BeginTransaction();
 
@@ -138,12 +134,12 @@ public class PipelinePersistenceRepository
 
     public (List<PipelineNodeItem> Nodes, List<(Guid Source, Guid Target)> Connections, long LastUpdatedUnix) LoadGraph()
     {
-        using var connection = new SqliteConnection(_connectionString);
-        connection.Open();
+        using var connection = DatabaseInitializer.OpenConnection(_connectionString);
 
         var nodesDict = new Dictionary<Guid, (string Title, double TargetSec, double RemSec, int Status, double PosX, double PosY, string ExecPath, string ExecArgs, string SoundName)>();
         var connections = new List<(Guid Source, Guid Target)>();
         long maxLastUpdatedUnix = 0;
+        long maxRunningLastUpdatedUnix = 0;
 
         using (var cmd = connection.CreateCommand())
         {
@@ -165,10 +161,16 @@ public class PipelinePersistenceRepository
                 string soundName = reader.IsDBNull(10) ? "Alert_01" : reader.GetString(10);
 
                 if (lastUpdated > maxLastUpdatedUnix) maxLastUpdatedUnix = lastUpdated;
+                if (statusInt == (int)PipelineNodeStatus.Running && lastUpdated > maxRunningLastUpdatedUnix)
+                {
+                    maxRunningLastUpdatedUnix = lastUpdated;
+                }
 
                 nodesDict[id] = (title, targetSec, remainingSec, statusInt, posX, posY, execPath, execArgs, soundName);
             }
         }
+
+        long effectiveLastUpdated = maxRunningLastUpdatedUnix > 0 ? maxRunningLastUpdatedUnix : maxLastUpdatedUnix;
 
         using (var connCmd = connection.CreateCommand())
         {
@@ -222,6 +224,6 @@ public class PipelinePersistenceRepository
             ));
         }
 
-        return (nodes, connections, maxLastUpdatedUnix);
+        return (nodes, connections, effectiveLastUpdated);
     }
 }

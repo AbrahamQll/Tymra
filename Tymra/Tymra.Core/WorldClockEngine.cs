@@ -167,7 +167,7 @@ public class WorldClockEngine
                     desc = "Holiday Conflict";
                     color = "#FFB900";
                 }
-                else if (greenCount >= Math.Max(1, cities.Count / 2))
+                else if (greenCount >= (cities.Count + 1) / 2)
                 {
                     status = MatrixOverlapStatus.GoldenOverlap;
                     desc = "Golden Window (Mutual Core Business Hours)";
@@ -212,21 +212,35 @@ public class WorldClockEngine
             TimeSpan offsetDiff = targetTz.GetUtcOffset(referenceUtc) - homeTz.GetUtcOffset(referenceUtc);
             double diffHours = Math.Round(offsetDiff.TotalHours, 1);
 
-            string direction = diffHours >= 0 ? "Eastward" : "Westward";
+            string direction;
             double absHours = Math.Abs(diffHours);
+            int adaptationDays;
+            string advice;
 
-            int adaptationDays = (int)Math.Ceiling(diffHours >= 0 ? absHours * 1.0 : absHours / 1.5);
-            if (adaptationDays == 0) adaptationDays = 1;
+            if (absHours < 0.01)
+            {
+                direction = "Same Timezone";
+                adaptationDays = 0;
+                advice = "No circadian phase shift required — both cities share the same UTC offset.";
+            }
+            else if (diffHours > 0)
+            {
+                direction = "Eastward";
+                adaptationDays = Math.Max(1, (int)Math.Ceiling(absHours * 1.0));
+                advice = "Eastward travel phase advance: Seek bright morning light at destination and avoid evening light.";
+            }
+            else
+            {
+                direction = "Westward";
+                adaptationDays = Math.Max(1, (int)Math.Ceiling(absHours / 1.5));
+                advice = "Westward travel phase delay: Seek late afternoon light at destination to push body clock back.";
+            }
 
             DateTime homeMelatoninTime = homeTime.Date.AddHours(21);
             DateTime targetMelatoninTime = homeMelatoninTime.Add(offsetDiff);
 
             DateTime homePeakAlertness = homeTime.Date.AddHours(10);
             DateTime targetPeakAlertness = homePeakAlertness.Add(offsetDiff);
-
-            string advice = diffHours > 0
-                ? "Eastward travel phase advance: Seek bright morning light at destination and avoid evening light."
-                : "Westward travel phase delay: Seek late afternoon light at destination to push body clock back.";
 
             return new CircadianShiftInfo(
                 HomeCityName: home.CityName,
@@ -255,6 +269,10 @@ public class WorldClockEngine
                 if (currentDst != futureDst)
                 {
                     string transitionType = futureDst ? "DST Starts (+1h)" : "DST Ends (-1h)";
+                    if (d == 1)
+                    {
+                        return $"⚠️ Changes clock within 24h ({transitionType})";
+                    }
                     return $"⚠️ Changes clock in {d} day{(d > 1 ? "s" : "")} ({transitionType})";
                 }
             }
@@ -300,7 +318,11 @@ public class WorldClockEngine
 
     public static string FormatOffsetLabel(TimeSpan offsetFromLocal, TimeSpan utcOffset)
     {
-        string utcPart = $"UTC{(utcOffset.Hours >= 0 ? $"+{utcOffset.Hours}" : $"{utcOffset.Hours}")}{(utcOffset.Minutes != 0 ? $":{Math.Abs(utcOffset.Minutes):D2}" : "")}";
+        string sign = utcOffset < TimeSpan.Zero ? "-" : "+";
+        TimeSpan absUtc = utcOffset.Duration();
+        string utcPart = absUtc.Minutes != 0
+            ? $"UTC{sign}{(int)absUtc.TotalHours}:{absUtc.Minutes:D2}"
+            : $"UTC{sign}{(int)absUtc.TotalHours}";
 
         if (offsetFromLocal == TimeSpan.Zero)
         {
@@ -310,9 +332,10 @@ public class WorldClockEngine
         string direction = offsetFromLocal > TimeSpan.Zero ? "ahead" : "behind";
         TimeSpan abs = offsetFromLocal.Duration();
 
+        int totalDiffHours = (int)abs.TotalHours;
         string diffText = abs.Minutes == 0
-            ? $"{abs.Hours}h {direction}"
-            : $"{abs.Hours}h {abs.Minutes}m {direction}";
+            ? $"{totalDiffHours}h {direction}"
+            : $"{totalDiffHours}h {abs.Minutes}m {direction}";
 
         return $"{utcPart} · {diffText}";
     }

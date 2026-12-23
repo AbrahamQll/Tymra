@@ -54,26 +54,26 @@ namespace Tymra.UI
     {
         private readonly ObservableCollection<ProjectFilterDisplayItem> _filterProjects = new();
         private readonly ObservableCollection<ClientItem> _availableClients = new();
-        private readonly ObservableCollection<DailyBarChartPoint> _dailyBarPoints = new();
         private readonly ObservableCollection<OverviewProjectRowItem> _overviewProjectRows = new();
         private readonly ObservableCollection<DetailedAuditRowViewModel> _detailedAuditRows = new();
 
         private WorkTrackingRepository? _repository;
         private int _selectedRangeDays = 30;
+        private bool _isThisMonthRange = false;
         private Guid? _selectedFilterProjectId = null;
         private bool _filterBillableOnly = false;
 
         public ReportsPage()
         {
             this.InitializeComponent();
+            this.NavigationCacheMode = NavigationCacheMode.Required;
 
             ProjectFilterComboBox.ItemsSource = _filterProjects;
             InvoiceClientComboBox.ItemsSource = _availableClients;
             OverviewProjectListView.ItemsSource = _overviewProjectRows;
             DetailedAuditListView.ItemsSource = _detailedAuditRows;
 
-            string dbPath = Path.Combine(AppContext.BaseDirectory, "tymra.db");
-            _repository = new WorkTrackingRepository(dbPath);
+            _repository = MainWindow.Current?.WorkRepository;
         }
 
         protected override void OnNavigatedTo(NavigationEventArgs e)
@@ -111,7 +111,10 @@ namespace Tymra.UI
                 ProviderAddressInput.Text = defaultAddress;
             }
 
-            InvoiceNumberInput.Text = $"INV-{DateTime.Now:yyyyMMdd}-01";
+            if (string.IsNullOrWhiteSpace(InvoiceNumberInput.Text))
+            {
+                InvoiceNumberInput.Text = $"INV-{DateTime.Now:yyyyMMdd}-01";
+            }
 
             if (_repository != null)
             {
@@ -128,7 +131,10 @@ namespace Tymra.UI
             if (InvoiceClientComboBox.SelectedItem is ClientItem client)
             {
                 ClientNameInput.Text = client.Name;
-                ClientAddressInput.Text = $"Client Account\nBilling Currency: {client.CurrencySymbol}";
+                if (string.IsNullOrWhiteSpace(ClientAddressInput.Text))
+                {
+                    ClientAddressInput.PlaceholderText = $"Enter address for {client.Name} ({client.CurrencySymbol})";
+                }
             }
         }
 
@@ -156,20 +162,102 @@ namespace Tymra.UI
 
         private void Range7Days_Click(object sender, RoutedEventArgs e)
         {
+            _isThisMonthRange = false;
             _selectedRangeDays = 7;
+            UpdateRangeButtonStyles();
             RefreshReports();
         }
 
         private void Range30Days_Click(object sender, RoutedEventArgs e)
         {
+            _isThisMonthRange = false;
             _selectedRangeDays = 30;
+            UpdateRangeButtonStyles();
             RefreshReports();
         }
 
         private void RangeThisMonth_Click(object sender, RoutedEventArgs e)
         {
+            _isThisMonthRange = true;
             _selectedRangeDays = DateTime.Now.Day;
+            UpdateRangeButtonStyles();
             RefreshReports();
+        }
+
+        private void UpdateRangeButtonStyles()
+        {
+            var accent = (Style)Application.Current.Resources["AccentButtonStyle"];
+            var normal = (Style)Application.Current.Resources["DefaultButtonStyle"];
+
+            Range7DaysButton.Style = (!_isThisMonthRange && _selectedRangeDays == 7) ? accent : normal;
+            Range30DaysButton.Style = (!_isThisMonthRange && _selectedRangeDays == 30) ? accent : normal;
+            RangeThisMonthButton.Style = _isThisMonthRange ? accent : normal;
+        }
+
+        private Dictionary<Guid, string> GetProjectCurrencyMap()
+        {
+            if (_repository == null) return new Dictionary<Guid, string>();
+            var clients = _repository.GetAllClients().ToDictionary(c => c.Id, c => string.IsNullOrWhiteSpace(c.CurrencySymbol) ? "$" : c.CurrencySymbol);
+            var map = new Dictionary<Guid, string>();
+            foreach (var p in _repository.GetAllProjects())
+            {
+                map[p.Id] = (p.ClientId.HasValue && clients.TryGetValue(p.ClientId.Value, out var sym)) ? sym : "$";
+            }
+            return map;
+        }
+
+        private string FormatMultiCurrencyTotals(IEnumerable<WorkTimeEntry> entries, Dictionary<Guid, string> projCurrencies)
+        {
+            var totals = new Dictionary<string, decimal>();
+            foreach (var e in entries.Where(x => x.IsBillable))
+            {
+                string sym = (e.ProjectId.HasValue && projCurrencies.TryGetValue(e.ProjectId.Value, out var c)) ? c : "$";
+                totals[sym] = totals.GetValueOrDefault(sym) + e.EarnedAmount;
+            }
+            if (totals.Count == 0) return "$0.00";
+            return string.Join(" · ", totals.Select(kvp => $"{kvp.Key}{kvp.Value:N2}"));
+        }
+
+        private string GetOverviewCurrencySymbol(IEnumerable<WorkTimeEntry> entries, Dictionary<Guid, string> projCurrencies)
+        {
+            var symbols = entries
+                .Select(e => (e.ProjectId.HasValue && projCurrencies.TryGetValue(e.ProjectId.Value, out var c)) ? c : "$")
+                .Distinct()
+                .ToList();
+            return symbols.Count == 1 ? symbols[0] : "$";
+        }
+
+        private string GetInvoiceCurrencySymbol()
+        {
+            if (InvoiceClientComboBox.SelectedItem is ClientItem client && !string.IsNullOrWhiteSpace(client.CurrencySymbol))
+            {
+                return client.CurrencySymbol;
+            }
+            var currencies = _availableClients.Select(c => c.CurrencySymbol).Where(s => !string.IsNullOrWhiteSpace(s)).Distinct().ToList();
+            return currencies.Count == 1 ? currencies[0] : "$";
+        }
+
+        private (long StartUnix, long EndUnix) GetCurrentRangeUnix()
+        {
+            DateTime today = DateTime.Now.Date;
+            DateTime startLocal = _isThisMonthRange
+                ? new DateTime(today.Year, today.Month, 1)
+                : today.AddDays(-(_selectedRangeDays - 1));
+            DateTime endLocal = today.AddDays(1);
+            return (new DateTimeOffset(startLocal).ToUnixTimeSeconds(), new DateTimeOffset(endLocal).ToUnixTimeSeconds() - 1);
+        }
+
+        private List<WorkTimeEntry> GetFilteredEntries()
+        {
+            if (_repository == null) return new List<WorkTimeEntry>();
+            var (startUnix, endUnix) = GetCurrentRangeUnix();
+            var allEntries = _repository.GetEntriesByRange(startUnix, endUnix);
+            return allEntries.Where(entry =>
+            {
+                if (_filterBillableOnly && !entry.IsBillable) return false;
+                if (_selectedFilterProjectId.HasValue && entry.ProjectId != _selectedFilterProjectId.Value) return false;
+                return true;
+            }).ToList();
         }
 
         private void ProjectFilterComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -191,35 +279,33 @@ namespace Tymra.UI
         {
             if (_repository == null) return;
 
-            long endUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds() + 86400;
-            long startUnix = endUnix - (_selectedRangeDays * 86400L);
-
-            var allEntries = _repository.GetEntriesByRange(startUnix, endUnix);
-
-            var filtered = allEntries.Where(entry =>
+            if (_isThisMonthRange)
             {
-                if (_filterBillableOnly && !entry.IsBillable) return false;
-                if (_selectedFilterProjectId.HasValue && entry.ProjectId != _selectedFilterProjectId.Value) return false;
-                return true;
-            }).ToList();
+                _selectedRangeDays = DateTime.Now.Day;
+            }
+
+            var projCurrencies = GetProjectCurrencyMap();
+            var filtered = GetFilteredEntries();
 
             // 1. Overview Mode Data
             var breakdowns = WorkAnalyticsEngine.ComputeProjectBreakdown(filtered);
             _overviewProjectRows.Clear();
 
             long totalSec = filtered.Sum(e => (long)e.Duration.TotalSeconds);
-            decimal totalEarned = filtered.Where(e => e.IsBillable).Sum(e => e.EarnedAmount);
 
             TimeSpan totalSpan = TimeSpan.FromSeconds(totalSec);
             OverviewGrandTotalText.Text = $"{(int)totalSpan.TotalHours:D1}:{totalSpan.Minutes:D2}:{totalSpan.Seconds:D2}";
-            OverviewGrandCostText.Text = $"${totalEarned:N2}";
+            OverviewGrandCostText.Text = FormatMultiCurrencyTotals(filtered, projCurrencies);
 
             foreach (var b in breakdowns)
             {
-                var brush = new SolidColorBrush(ParseHexColor(b.ColorHex));
-                string cost = b.TotalAmount > 0 ? $"${b.TotalAmount:N2}" : "--";
+                var sample = filtered.FirstOrDefault(e => (string.IsNullOrWhiteSpace(e.ProjectName) ? "General" : e.ProjectName) == b.ProjectName);
+                string sym = (sample?.ProjectId.HasValue == true && projCurrencies.TryGetValue(sample.ProjectId.Value, out var c)) ? c : "$";
+                var brush = new SolidColorBrush(ColorHelper.ParseHexColor(b.ColorHex));
+                string cost = b.TotalAmount > 0 ? $"{sym}{b.TotalAmount:N2}" : "--";
                 _overviewProjectRows.Add(new OverviewProjectRowItem(b.ProjectName, cost, b.FormattedDuration, b.Percentage, $"{b.Percentage:F1}%", brush));
             }
+            EmptyOverviewText.Visibility = _overviewProjectRows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
 
             // 2. Overview Daily Bar Points
             var barPoints = new List<DailyBarChartPoint>();
@@ -250,7 +336,7 @@ namespace Tymra.UI
             _detailedAuditRows.Clear();
             foreach (var e in filtered)
             {
-                var brush = new SolidColorBrush(ParseHexColor(e.ProjectColorHex));
+                var brush = new SolidColorBrush(ColorHelper.ParseHexColor(e.ProjectColorHex));
                 string clientText = string.IsNullOrEmpty(e.ClientName) ? "" : $"• {e.ClientName}";
 
                 _detailedAuditRows.Add(new DetailedAuditRowViewModel
@@ -267,17 +353,45 @@ namespace Tymra.UI
                     OriginalEntry = e
                 });
             }
+            EmptyDetailedText.Visibility = _detailedAuditRows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+            if (SelectAllAuditCheckBox != null) SelectAllAuditCheckBox.IsChecked = false;
         }
 
-        private void BulkDeleteSelected_Click(object sender, RoutedEventArgs e)
+        private void SelectAllAuditCheckBox_Click(object sender, RoutedEventArgs e)
+        {
+            bool selectAll = SelectAllAuditCheckBox.IsChecked == true;
+            foreach (var row in _detailedAuditRows)
+            {
+                row.IsSelected = selectAll;
+            }
+        }
+
+        private async void BulkDeleteSelected_Click(object sender, RoutedEventArgs e)
         {
             if (_repository == null) return;
 
             var selected = _detailedAuditRows.Where(r => r.IsSelected).ToList();
+            if (selected.Count == 0) return;
+
+            var confirm = new ContentDialog
+            {
+                Title = "Delete Selected Entries?",
+                Content = $"Permanently delete {selected.Count} time {(selected.Count == 1 ? "entry" : "entries")}?",
+                PrimaryButtonText = "Delete",
+                CloseButtonText = "Cancel",
+                DefaultButton = ContentDialogButton.Close,
+                XamlRoot = this.XamlRoot
+            };
+            if (await confirm.ShowAsync() != ContentDialogResult.Primary) return;
+
+            var active = _repository.GetActiveEntry();
+            bool deletedActive = false;
             foreach (var row in selected)
             {
+                if (active != null && active.Id == row.Id) deletedActive = true;
                 _repository.DeleteEntry(row.Id);
             }
+            if (deletedActive) MainWindow.Current?.NotifyActiveEntryChanged();
 
             RefreshReports();
         }
@@ -289,6 +403,7 @@ namespace Tymra.UI
                 var match = _detailedAuditRows.FirstOrDefault(r => r.Id == id);
                 if (match != null && MainWindow.Current != null)
                 {
+                    MainWindow.Current.PendingResumeEntry = match.OriginalEntry;
                     MainWindow.Current.NavigateToTag("Tracker");
                 }
             }
@@ -298,9 +413,7 @@ namespace Tymra.UI
         {
             if (_repository == null || MainWindow.Current == null) return;
 
-            long endUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds() + 86400;
-            long startUnix = endUnix - (_selectedRangeDays * 86400L);
-            var entries = _repository.GetEntriesByRange(startUnix, endUnix);
+            var entries = GetFilteredEntries();
 
             var savePicker = new FileSavePicker();
             IntPtr hwnd = WindowNative.GetWindowHandle(MainWindow.Current);
@@ -313,8 +426,9 @@ namespace Tymra.UI
             var file = await savePicker.PickSaveFileAsync();
             if (file != null)
             {
+                var projCurrencies = GetProjectCurrencyMap();
                 var coreEntries = entries.Select(e => new TimeEntry(e.Id, e.ProjectName, e.TaskDescription, e.StartTimestampUnix, e.EndTimestampUnix, (double)e.HourlyRate, e.IsBillable));
-                CsvExporter.ExportToCsvFile(file.Path, coreEntries);
+                CsvExporter.ExportToCsvFile(file.Path, coreEntries, RoundingRule.Exact, 15, GetOverviewCurrencySymbol(entries, projCurrencies));
             }
         }
 
@@ -329,7 +443,25 @@ namespace Tymra.UI
             string clientName = string.IsNullOrWhiteSpace(ClientNameInput.Text) ? "Client Corporation" : ClientNameInput.Text.Trim();
             string clientAddress = string.IsNullOrWhiteSpace(ClientAddressInput.Text) ? "Corporate Office" : ClientAddressInput.Text.Trim();
 
-            decimal.TryParse(InvoiceTaxRateInput.Text, NumberStyles.Any, CultureInfo.InvariantCulture, out decimal taxRate);
+            string rawTax = (InvoiceTaxRateInput.Text ?? "").Trim().TrimEnd('%').Trim();
+            decimal taxRate = 0.0m;
+            if (!string.IsNullOrEmpty(rawTax))
+            {
+                if (!decimal.TryParse(rawTax, NumberStyles.Number, CultureInfo.InvariantCulture, out taxRate) &&
+                    !decimal.TryParse(rawTax, NumberStyles.Number, CultureInfo.CurrentCulture, out taxRate) ||
+                    taxRate < 0)
+                {
+                    var err = new ContentDialog
+                    {
+                        Title = "Invalid Tax Rate",
+                        Content = $"'{InvoiceTaxRateInput.Text}' is not a valid non-negative tax percentage.",
+                        CloseButtonText = "OK",
+                        XamlRoot = this.XamlRoot
+                    };
+                    await err.ShowAsync();
+                    return;
+                }
+            }
 
             var roundingRule = InvoiceRoundingComboBox.SelectedIndex switch
             {
@@ -347,15 +479,21 @@ namespace Tymra.UI
             }
 
             // 3. Query filtered entries for invoice line items
-            long endUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds() + 86400;
-            long startUnix = endUnix - (_selectedRangeDays * 86400L);
-            var entries = _repository.GetEntriesByRange(startUnix, endUnix);
-
-            var filtered = entries.Where(entry =>
+            var filtered = GetFilteredEntries();
+            if (filtered.Any(x => !x.EndTimestampUnix.HasValue))
             {
-                if (_selectedFilterProjectId.HasValue && entry.ProjectId != _selectedFilterProjectId.Value) return false;
-                return true;
-            }).ToList();
+                var warn = new ContentDialog
+                {
+                    Title = "Active Timer Running",
+                    Content = "One or more included entries are still running and will be billed up to the current moment. Continue?",
+                    PrimaryButtonText = "Continue",
+                    CloseButtonText = "Cancel",
+                    DefaultButton = ContentDialogButton.Close,
+                    XamlRoot = this.XamlRoot
+                };
+                if (await warn.ShowAsync() != ContentDialogResult.Primary) return;
+            }
+            string currencySymbol = GetInvoiceCurrencySymbol();
 
             var coreEntries = filtered.Select(e => new TimeEntry(e.Id, e.ProjectName, e.TaskDescription, e.StartTimestampUnix, e.EndTimestampUnix, (double)e.HourlyRate, e.IsBillable)).ToList();
 
@@ -370,7 +508,8 @@ namespace Tymra.UI
                 LineItems: coreEntries,
                 Rule: roundingRule,
                 RoundingIntervalMinutes: 15,
-                TaxRatePercent: taxRate
+                TaxRatePercent: taxRate,
+                CurrencySymbol: currencySymbol
             );
 
             // 4. Save Dialog
@@ -378,9 +517,10 @@ namespace Tymra.UI
             IntPtr hwnd = WindowNative.GetWindowHandle(MainWindow.Current);
             InitializeWithWindow.Initialize(savePicker, hwnd);
 
+            string safeInvoiceName = SanitizeFileName(invoiceData.InvoiceNumber, "Invoice");
             savePicker.SuggestedStartLocation = PickerLocationId.DocumentsLibrary;
             savePicker.FileTypeChoices.Add("HTML Invoice Document", new List<string> { ".html" });
-            savePicker.SuggestedFileName = $"Invoice_{invoiceData.InvoiceNumber}.html";
+            savePicker.SuggestedFileName = $"Invoice_{safeInvoiceName}.html";
 
             var file = await savePicker.PickSaveFileAsync();
             if (file != null)
@@ -390,20 +530,17 @@ namespace Tymra.UI
             }
         }
 
-        private static Windows.UI.Color ParseHexColor(string hex)
+        private static string SanitizeFileName(string name, string fallback)
         {
-            hex = hex.Replace("#", "");
-            byte a = 255;
-            byte r = 0, g = 120, b = 212;
-
-            if (hex.Length == 6)
+            var invalid = Path.GetInvalidFileNameChars();
+            var chars = new char[name.Length];
+            for (int i = 0; i < name.Length; i++)
             {
-                r = Convert.ToByte(hex[..2], 16);
-                g = Convert.ToByte(hex.Substring(2, 2), 16);
-                b = Convert.ToByte(hex.Substring(4, 2), 16);
+                chars[i] = Array.IndexOf(invalid, name[i]) >= 0 ? '_' : name[i];
             }
-
-            return Windows.UI.Color.FromArgb(a, r, g, b);
+            string cleaned = new string(chars).Trim().Trim('.');
+            return string.IsNullOrWhiteSpace(cleaned) ? fallback : cleaned;
         }
+
     }
 }

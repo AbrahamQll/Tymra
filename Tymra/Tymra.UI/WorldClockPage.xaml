@@ -7,10 +7,6 @@
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     mc:Ignorable="d">
 
-    <Page.Resources>
-        <ThemeShadow x:Key="FabShadow"/>
-    </Page.Resources>
-
     <ScrollViewer Padding="20" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
         <StackPanel Spacing="18">
 
@@ -27,7 +23,7 @@
                                 Grid.Column="1" 
                                 PlaceholderText="Search over 150,000 global cities by name or country (e.g., Tokyo, London, Dubai, Reykjavik)..." 
                                 TextChanged="CitySearchBox_TextChanged" 
-                                SuggestionChosen="CitySearchBox_SuggestionChosen"
+                                QuerySubmitted="CitySearchBox_QuerySubmitted"
                                 VerticalAlignment="Center"
                                 QueryIcon="Find">
                     <AutoSuggestBox.ItemTemplate>
@@ -105,6 +101,12 @@
             </Expander>
 
             <!-- Pinned World Cities GridView with LED Neon Underglow -->
+            <TextBlock x:Name="EmptyCitiesText"
+                       Text="No cities pinned yet. Search above to add cities and compare live solar, workweek, and meeting overlap windows."
+                       FontSize="13"
+                       Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                       Visibility="Collapsed"
+                       Margin="4,8"/>
             <GridView x:Name="CityCardsGridView" SelectionMode="None" HorizontalAlignment="Stretch">
                 <GridView.ItemContainerTransitions>
                     <TransitionCollection>
@@ -159,7 +161,7 @@
                                         <TextBlock Text="{Binding CountryAndOffset}" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
                                     </StackPanel>
 
-                                    <Button Grid.Column="2" Tag="{Binding Id}" Click="DeleteCity_Click" Width="28" Height="28" Padding="0" CornerRadius="14" HorizontalContentAlignment="Center" VerticalContentAlignment="Center" ToolTipService.ToolTip="Remove City">
+                                    <Button Grid.Column="2" Tag="{Binding Id}" Click="DeleteCity_Click" Width="28" Height="28" Padding="0" CornerRadius="14" HorizontalContentAlignment="Center" VerticalContentAlignment="Center" AutomationProperties.Name="Remove city" ToolTipService.ToolTip="Remove City">
                                         <FontIcon Glyph="&#xE74D;" FontSize="11"/>
                                     </Button>
                                 </Grid>

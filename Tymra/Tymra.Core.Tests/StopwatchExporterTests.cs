@@ -74,4 +74,25 @@ public class StopwatchExporterTests
         Assert.Contains("tr class=\"fastest\"", html);
         Assert.Contains("tr class=\"slowest\"", html);
     }
+
+    [Fact]
+    public void ExportToTcx_AssignsSequentialLapStartTimes()
+    {
+        var session = CreateSampleSession();
+        string tcx = StopwatchExporter.ExportToTcx(session);
+
+        var matches = System.Text.RegularExpressions.Regex.Matches(tcx, "StartTime=\"([^\"]+)\"");
+        Assert.Equal(3, matches.Count);
+        Assert.NotEqual(matches[0].Groups[1].Value, matches[1].Groups[1].Value);
+    }
+
+    [Fact]
+    public void ExportToHtmlReport_FormatsOver24HoursWithoutWrapping()
+    {
+        var lap = new LapEntry(1, 0, 0, TimeSpan.FromHours(26.5), TimeSpan.FromHours(26.5), false, false);
+        var session = new StopwatchSessionItem(Guid.NewGuid(), "Ultra", new Dictionary<string, string>(), TimeSpan.FromHours(26.5), false, new[] { lap });
+
+        string html = StopwatchExporter.ExportToHtmlReport(session);
+        Assert.Contains("26:30:00.00", html);
+    }
 }

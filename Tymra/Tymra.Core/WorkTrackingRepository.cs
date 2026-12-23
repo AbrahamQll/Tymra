@@ -14,7 +14,7 @@ public class WorkTrackingRepository
         var builder = new SqliteConnectionStringBuilder
         {
             DataSource = dbPath,
-            Mode = SqliteOpenMode.ReadWrite
+            Mode = SqliteOpenMode.ReadWriteCreate
         };
         _connectionString = builder.ConnectionString;
         EnsureSeededOnce();
@@ -25,8 +25,7 @@ public class WorkTrackingRepository
     // ---------------------------------------------------------
     public Guid CreateProject(string name, Guid? clientId, string colorHex = "#0078D4", decimal hourlyRate = 0.0m, bool isBillable = true)
     {
-        using var connection = new SqliteConnection(_connectionString);
-        connection.Open();
+        using var connection = DatabaseInitializer.OpenConnection(_connectionString);
 
         var id = Guid.NewGuid();
         long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
@@ -61,31 +60,56 @@ public class WorkTrackingRepository
 
     public void UpdateProject(ProjectItem project)
     {
-        using var connection = new SqliteConnection(_connectionString);
-        connection.Open();
+        using var connection = DatabaseInitializer.OpenConnection(_connectionString);
+        using var transaction = connection.BeginTransaction();
 
-        using var cmd = connection.CreateCommand();
-        cmd.CommandText = """
-            UPDATE Projects 
-            SET Name = @name, ClientId = @clientId, ClientName = @clientName, ColorHex = @color, HourlyRate = @rate, IsBillable = @billable
-            WHERE Id = @id;
-            """;
+        string clientName = "";
+        if (project.ClientId.HasValue)
+        {
+            using var clientCmd = connection.CreateCommand();
+            clientCmd.Transaction = transaction;
+            clientCmd.CommandText = "SELECT Name FROM Clients WHERE Id = @clientId;";
+            clientCmd.Parameters.AddWithValue("@clientId", project.ClientId.Value.ToString());
+            clientName = clientCmd.ExecuteScalar()?.ToString() ?? "";
+        }
 
-        cmd.Parameters.AddWithValue("@id", project.Id.ToString());
-        cmd.Parameters.AddWithValue("@name", project.Name.Trim());
-        cmd.Parameters.AddWithValue("@clientId", (object?)project.ClientId?.ToString() ?? DBNull.Value);
-        cmd.Parameters.AddWithValue("@clientName", project.ClientName);
-        cmd.Parameters.AddWithValue("@color", project.ColorHex);
-        cmd.Parameters.AddWithValue("@rate", (double)project.HourlyRate);
-        cmd.Parameters.AddWithValue("@billable", project.IsBillable ? 1 : 0);
+        string trimmedName = project.Name.Trim();
 
-        cmd.ExecuteNonQuery();
+        using (var cmd = connection.CreateCommand())
+        {
+            cmd.Transaction = transaction;
+            cmd.CommandText = """
+                UPDATE Projects 
+                SET Name = @name, ClientId = @clientId, ClientName = @clientName, ColorHex = @color, HourlyRate = @rate, IsBillable = @billable
+                WHERE Id = @id;
+                """;
+
+            cmd.Parameters.AddWithValue("@id", project.Id.ToString());
+            cmd.Parameters.AddWithValue("@name", trimmedName);
+            cmd.Parameters.AddWithValue("@clientId", (object?)project.ClientId?.ToString() ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("@clientName", clientName);
+            cmd.Parameters.AddWithValue("@color", project.ColorHex);
+            cmd.Parameters.AddWithValue("@rate", (double)project.HourlyRate);
+            cmd.Parameters.AddWithValue("@billable", project.IsBillable ? 1 : 0);
+
+            cmd.ExecuteNonQuery();
+        }
+
+        using (var syncEntriesCmd = connection.CreateCommand())
+        {
+            syncEntriesCmd.Transaction = transaction;
+            syncEntriesCmd.CommandText = "UPDATE TimeEntries SET ProjectName = @name WHERE ProjectId = @id;";
+            syncEntriesCmd.Parameters.AddWithValue("@id", project.Id.ToString());
+            syncEntriesCmd.Parameters.AddWithValue("@name", trimmedName);
+            syncEntriesCmd.ExecuteNonQuery();
+        }
+
+        transaction.Commit();
     }
 
     public void DeleteProject(Guid id)
     {
-        using var connection = new SqliteConnection(_connectionString);
-        connection.Open();
+        using var connection = DatabaseInitializer.OpenConnection(_connectionString);
 
         using var cmd = connection.CreateCommand();
         cmd.CommandText = "DELETE FROM Projects WHERE Id = @id;";
@@ -95,8 +119,7 @@ public class WorkTrackingRepository
 
     public List<ProjectItem> GetAllProjects()
     {
-        using var connection = new SqliteConnection(_connectionString);
-        connection.Open();
+        using var connection = DatabaseInitializer.OpenConnection(_connectionString);
 
         var list = new List<ProjectItem>();
 
@@ -126,8 +149,7 @@ public class WorkTrackingRepository
     // ---------------------------------------------------------
     public Guid CreateClient(string name, string currencySymbol = "$", decimal defaultRate = 0.0m)
     {
-        using var connection = new SqliteConnection(_connectionString);
-        connection.Open();
+        using var connection = DatabaseInitializer.OpenConnection(_connectionString);
 
         var id = Guid.NewGuid();
         long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
@@ -148,24 +170,68 @@ public class WorkTrackingRepository
         return id;
     }
 
+    public void UpdateClient(ClientItem client)
+    {
+        using var connection = DatabaseInitializer.OpenConnection(_connectionString);
+        using var transaction = connection.BeginTransaction();
+
+        string trimmedName = client.Name.Trim();
+        string currency = string.IsNullOrWhiteSpace(client.CurrencySymbol) ? "$" : client.CurrencySymbol.Trim();
+
+        using (var cmd = connection.CreateCommand())
+        {
+            cmd.Transaction = transaction;
+            cmd.CommandText = """
+                UPDATE Clients
+                SET Name = @name, CurrencySymbol = @currency, DefaultHourlyRate = @rate
+                WHERE Id = @id;
+                """;
+            cmd.Parameters.AddWithValue("@id", client.Id.ToString());
+            cmd.Parameters.AddWithValue("@name", trimmedName);
+            cmd.Parameters.AddWithValue("@currency", currency);
+            cmd.Parameters.AddWithValue("@rate", (double)client.DefaultHourlyRate);
+            cmd.ExecuteNonQuery();
+        }
+
+        using (var syncProjCmd = connection.CreateCommand())
+        {
+            syncProjCmd.Transaction = transaction;
+            syncProjCmd.CommandText = "UPDATE Projects SET ClientName = @name WHERE ClientId = @id;";
+            syncProjCmd.Parameters.AddWithValue("@id", client.Id.ToString());
+            syncProjCmd.Parameters.AddWithValue("@name", trimmedName);
+            syncProjCmd.ExecuteNonQuery();
+        }
+
+        transaction.Commit();
+    }
+
     public void DeleteClient(Guid id)
     {
-        using var connection = new SqliteConnection(_connectionString);
-        connection.Open();
+        using var connection = DatabaseInitializer.OpenConnection(_connectionString);
+        using var transaction = connection.BeginTransaction();
 
-        using var cmd = connection.CreateCommand();
-        cmd.CommandText = """
-            DELETE FROM Clients WHERE Id = @id;
-            UPDATE Projects SET ClientId = NULL, ClientName = '' WHERE ClientId = @id;
-            """;
-        cmd.Parameters.AddWithValue("@id", id.ToString());
-        cmd.ExecuteNonQuery();
+        using (var clearCmd = connection.CreateCommand())
+        {
+            clearCmd.Transaction = transaction;
+            clearCmd.CommandText = "UPDATE Projects SET ClientId = NULL, ClientName = '' WHERE ClientId = @id;";
+            clearCmd.Parameters.AddWithValue("@id", id.ToString());
+            clearCmd.ExecuteNonQuery();
+        }
+
+        using (var deleteCmd = connection.CreateCommand())
+        {
+            deleteCmd.Transaction = transaction;
+            deleteCmd.CommandText = "DELETE FROM Clients WHERE Id = @id;";
+            deleteCmd.Parameters.AddWithValue("@id", id.ToString());
+            deleteCmd.ExecuteNonQuery();
+        }
+
+        transaction.Commit();
     }
 
     public List<ClientItem> GetAllClients()
     {
-        using var connection = new SqliteConnection(_connectionString);
-        connection.Open();
+        using var connection = DatabaseInitializer.OpenConnection(_connectionString);
 
         var list = new List<ClientItem>();
 
@@ -192,40 +258,47 @@ public class WorkTrackingRepository
     // ---------------------------------------------------------
     public long StartTimeEntry(Guid? projectId, string projectName, string taskName, decimal hourlyRate, bool isBillable, string tags = "", string sourceApp = "")
     {
-        using var connection = new SqliteConnection(_connectionString);
-        connection.Open();
+        using var connection = DatabaseInitializer.OpenConnection(_connectionString);
+        using var transaction = connection.BeginTransaction();
 
         long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         using (var stopCmd = connection.CreateCommand())
         {
+            stopCmd.Transaction = transaction;
             stopCmd.CommandText = "UPDATE TimeEntries SET EndTimestampUnix = @now WHERE EndTimestampUnix IS NULL;";
             stopCmd.Parameters.AddWithValue("@now", now);
             stopCmd.ExecuteNonQuery();
         }
 
-        using var cmd = connection.CreateCommand();
-        cmd.CommandText = """
-            INSERT INTO TimeEntries (ProjectId, ProjectName, TaskName, StartTimestampUnix, EndTimestampUnix, HourlyRate, IsBillable, Tags, SourceApp)
-            VALUES (@projectId, @projectName, @taskName, @startUnix, NULL, @rate, @billable, @tags, @source);
-            SELECT last_insert_rowid();
-            """;
+        long newId;
+        using (var cmd = connection.CreateCommand())
+        {
+            cmd.Transaction = transaction;
+            cmd.CommandText = """
+                INSERT INTO TimeEntries (ProjectId, ProjectName, TaskName, StartTimestampUnix, EndTimestampUnix, HourlyRate, IsBillable, Tags, SourceApp)
+                VALUES (@projectId, @projectName, @taskName, @startUnix, NULL, @rate, @billable, @tags, @source);
+                SELECT last_insert_rowid();
+                """;
 
-        cmd.Parameters.AddWithValue("@projectId", (object?)projectId?.ToString() ?? DBNull.Value);
-        cmd.Parameters.AddWithValue("@projectName", string.IsNullOrWhiteSpace(projectName) ? "General Work" : projectName.Trim());
-        cmd.Parameters.AddWithValue("@taskName", string.IsNullOrWhiteSpace(taskName) ? "Task" : taskName.Trim());
-        cmd.Parameters.AddWithValue("@startUnix", now);
-        cmd.Parameters.AddWithValue("@rate", (double)hourlyRate);
-        cmd.Parameters.AddWithValue("@billable", isBillable ? 1 : 0);
-        cmd.Parameters.AddWithValue("@tags", tags);
-        cmd.Parameters.AddWithValue("@source", sourceApp);
+            cmd.Parameters.AddWithValue("@projectId", (object?)projectId?.ToString() ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("@projectName", string.IsNullOrWhiteSpace(projectName) ? "General Work" : projectName.Trim());
+            cmd.Parameters.AddWithValue("@taskName", string.IsNullOrWhiteSpace(taskName) ? "Task" : taskName.Trim());
+            cmd.Parameters.AddWithValue("@startUnix", now);
+            cmd.Parameters.AddWithValue("@rate", (double)hourlyRate);
+            cmd.Parameters.AddWithValue("@billable", isBillable ? 1 : 0);
+            cmd.Parameters.AddWithValue("@tags", tags);
+            cmd.Parameters.AddWithValue("@source", sourceApp);
 
-        return (long)cmd.ExecuteScalar()!;
+            newId = (long)cmd.ExecuteScalar()!;
+        }
+
+        transaction.Commit();
+        return newId;
     }
 
     public void StopActiveEntry(long endUnix)
     {
-        using var connection = new SqliteConnection(_connectionString);
-        connection.Open();
+        using var connection = DatabaseInitializer.OpenConnection(_connectionString);
 
         using var cmd = connection.CreateCommand();
         cmd.CommandText = "UPDATE TimeEntries SET EndTimestampUnix = @endUnix WHERE EndTimestampUnix IS NULL;";
@@ -235,8 +308,7 @@ public class WorkTrackingRepository
 
     public WorkTimeEntry? GetActiveEntry()
     {
-        using var connection = new SqliteConnection(_connectionString);
-        connection.Open();
+        using var connection = DatabaseInitializer.OpenConnection(_connectionString);
 
         using var cmd = connection.CreateCommand();
         cmd.CommandText = """
@@ -258,8 +330,7 @@ public class WorkTrackingRepository
 
     public void CreateManualEntry(WorkTimeEntry entry)
     {
-        using var connection = new SqliteConnection(_connectionString);
-        connection.Open();
+        using var connection = DatabaseInitializer.OpenConnection(_connectionString);
 
         using var cmd = connection.CreateCommand();
         cmd.CommandText = """
@@ -282,8 +353,7 @@ public class WorkTrackingRepository
 
     public void UpdateEntry(WorkTimeEntry entry)
     {
-        using var connection = new SqliteConnection(_connectionString);
-        connection.Open();
+        using var connection = DatabaseInitializer.OpenConnection(_connectionString);
 
         using var cmd = connection.CreateCommand();
         cmd.CommandText = """
@@ -309,8 +379,7 @@ public class WorkTrackingRepository
 
     public void DeleteEntry(long id)
     {
-        using var connection = new SqliteConnection(_connectionString);
-        connection.Open();
+        using var connection = DatabaseInitializer.OpenConnection(_connectionString);
 
         using var cmd = connection.CreateCommand();
         cmd.CommandText = "DELETE FROM TimeEntries WHERE Id = @id;";
@@ -320,8 +389,7 @@ public class WorkTrackingRepository
 
     public List<WorkTimeEntry> GetEntriesByRange(long startUnix, long endUnix)
     {
-        using var connection = new SqliteConnection(_connectionString);
-        connection.Open();
+        using var connection = DatabaseInitializer.OpenConnection(_connectionString);
 
         var list = new List<WorkTimeEntry>();
 
@@ -373,8 +441,7 @@ public class WorkTrackingRepository
 
     public List<WorkTimeEntry> GetRecentEntries(int count = 10)
     {
-        using var connection = new SqliteConnection(_connectionString);
-        connection.Open();
+        using var connection = DatabaseInitializer.OpenConnection(_connectionString);
 
         var list = new List<WorkTimeEntry>();
 
@@ -409,8 +476,8 @@ public class WorkTrackingRepository
         long? end = reader.IsDBNull(7) ? null : reader.GetInt64(7);
         decimal rate = (decimal)reader.GetDouble(8);
         bool billable = reader.GetInt32(9) == 1;
-        string tags = reader.GetString(10);
-        string source = reader.GetString(11);
+        string tags = reader.IsDBNull(10) ? "" : reader.GetString(10);
+        string source = reader.IsDBNull(11) ? "" : reader.GetString(11);
 
         return new WorkTimeEntry(id, projId, projName, color, clientName, task, start, end, rate, billable, tags, source);
     }
@@ -419,8 +486,7 @@ public class WorkTrackingRepository
     {
         try
         {
-            using var connection = new SqliteConnection(_connectionString);
-            connection.Open();
+            using var connection = DatabaseInitializer.OpenConnection(_connectionString);
 
             // Check if seeded previously
             using var checkCmd = connection.CreateCommand();

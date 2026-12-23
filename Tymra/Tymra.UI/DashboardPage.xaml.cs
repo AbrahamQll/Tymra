@@ -81,26 +81,43 @@ namespace Tymra.UI
 
         private void RefreshDashboard()
         {
-            var repo = MainWindow.Current?.WorkRepository ?? new WorkTrackingRepository(Path.Combine(AppContext.BaseDirectory, "tymra.db"));
+            var repo = MainWindow.Current?.WorkRepository;
+            if (repo == null) return;
 
             long endUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds() + 86400;
             long startUnix = endUnix - (120L * 86400);
 
+            var clients = repo.GetAllClients().ToDictionary(c => c.Id, c => string.IsNullOrWhiteSpace(c.CurrencySymbol) ? "$" : c.CurrencySymbol);
+            var projCurrencies = repo.GetAllProjects().ToDictionary(
+                p => p.Id,
+                p => (p.ClientId.HasValue && clients.TryGetValue(p.ClientId.Value, out var sym)) ? sym : "$");
+
             var entries = repo.GetEntriesByRange(startUnix, endUnix);
             var metrics = WorkAnalyticsEngine.ComputeDashboardMetrics(entries, "$");
+
+            var currencyTotals = new Dictionary<string, decimal>();
+            foreach (var entry in entries.Where(e => e.IsBillable))
+            {
+                string sym = (entry.ProjectId.HasValue && projCurrencies.TryGetValue(entry.ProjectId.Value, out var c)) ? c : "$";
+                currencyTotals[sym] = currencyTotals.GetValueOrDefault(sym) + entry.EarnedAmount;
+            }
+            string formattedEarnedTotal = currencyTotals.Count == 0
+                ? "$0.00"
+                : string.Join(" · ", currencyTotals.Select(kvp => $"{kvp.Key}{kvp.Value:N2}"));
 
             // 1. Metric Badges
             SpentTimeMetricText.Text = metrics.FormattedSpentTime;
             BillableTimeMetricText.Text = metrics.FormattedBillableTime;
-            BillableAmountMetricText.Text = $"{metrics.CurrencySymbol}{metrics.TotalBillableAmount:N2}";
+            BillableAmountMetricText.Text = formattedEarnedTotal;
 
             // 2. Recent Entries (1-Click Resume)
             _recentEntries.Clear();
             foreach (var r in metrics.RecentEntries)
             {
-                var brush = new SolidColorBrush(ParseHexColor(r.ProjectColorHex));
+                var brush = new SolidColorBrush(ColorHelper.ParseHexColor(r.ProjectColorHex));
                 _recentEntries.Add(new RecentEntryDisplayItem(r.Id, r.TaskDescription, r.ProjectName, brush, r));
             }
+            EmptyRecentEntriesText.Visibility = _recentEntries.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
 
             // 3. Last 7 Days Mini-Series
             _last7Days.Clear();
@@ -138,6 +155,10 @@ namespace Tymra.UI
 
             // 4. GitHub-Style Activity Heatmap Grid
             _heatmapCells.Clear();
+            bool isDark = ActualTheme == ElementTheme.Dark || (ActualTheme == ElementTheme.Default && Application.Current.RequestedTheme == ApplicationTheme.Dark);
+            Brush emptyCellBrush = new SolidColorBrush(isDark
+                ? Windows.UI.Color.FromArgb(24, 255, 255, 255)
+                : Windows.UI.Color.FromArgb(24, 0, 0, 0));
             foreach (var slot in metrics.HeatmapSlots)
             {
                 Brush brush = slot.IntensityLevel switch
@@ -146,7 +167,7 @@ namespace Tymra.UI
                     2 => new SolidColorBrush(Windows.UI.Color.FromArgb(160, 0, 120, 212)),
                     3 => new SolidColorBrush(Windows.UI.Color.FromArgb(215, 0, 120, 212)),
                     4 => new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0, 150, 255)),
-                    _ => new SolidColorBrush(Windows.UI.Color.FromArgb(20, 255, 255, 255))
+                    _ => emptyCellBrush
                 };
 
                 _heatmapCells.Add(new HeatmapCellDisplayItem(slot.Date, brush, slot.TooltipText));
@@ -168,10 +189,13 @@ namespace Tymra.UI
             _projectBreakdowns.Clear();
             foreach (var p in metrics.ProjectSummaries)
             {
-                var brush = new SolidColorBrush(ParseHexColor(p.ColorHex));
-                string cost = p.TotalAmount > 0 ? $"${p.TotalAmount:N2}" : "--";
+                var sample = entries.FirstOrDefault(e => (string.IsNullOrWhiteSpace(e.ProjectName) ? "General" : e.ProjectName) == p.ProjectName);
+                string sym = (sample?.ProjectId.HasValue == true && projCurrencies.TryGetValue(sample.ProjectId.Value, out var c)) ? c : "$";
+                var brush = new SolidColorBrush(ColorHelper.ParseHexColor(p.ColorHex));
+                string cost = p.TotalAmount > 0 ? $"{sym}{p.TotalAmount:N2}" : "--";
                 _projectBreakdowns.Add(new ProjectBreakdownDisplayItem(p.ProjectName, cost, p.FormattedDuration, p.Percentage, $"{p.Percentage:F1}%", brush));
             }
+            EmptyProjectsBreakdownText.Visibility = _projectBreakdowns.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         }
 
         private void ResumeRecentEntry_Click(object sender, RoutedEventArgs e)
@@ -186,20 +210,5 @@ namespace Tymra.UI
             }
         }
 
-        private static Windows.UI.Color ParseHexColor(string hex)
-        {
-            hex = hex.Replace("#", "");
-            byte a = 255;
-            byte r = 0, g = 120, b = 212;
-
-            if (hex.Length == 6)
-            {
-                r = Convert.ToByte(hex[..2], 16);
-                g = Convert.ToByte(hex.Substring(2, 2), 16);
-                b = Convert.ToByte(hex.Substring(4, 2), 16);
-            }
-
-            return Windows.UI.Color.FromArgb(a, r, g, b);
-        }
     }
 }

@@ -22,11 +22,27 @@ namespace Tymra.UI
     public sealed partial class ChronosView : UserControl
     {
         private DateTime _scrubbedUtcTime = DateTime.UtcNow;
+        private bool _isLiveMode = true;
+        private bool _suppressSliderEvent;
         private readonly ObservableCollection<MatrixSlotDisplayItem> _matrixSlots = new();
+
+        private static readonly SolidColorBrush GoldenBrush = new(Windows.UI.Color.FromArgb(255, 16, 124, 65));
+        private static readonly SolidColorBrush ShoulderBrush = new(Windows.UI.Color.FromArgb(255, 255, 185, 0));
+        private static readonly SolidColorBrush HolidayBrush = new(Windows.UI.Color.FromArgb(255, 230, 120, 0));
+        private static readonly SolidColorBrush ConflictBrush = new(Windows.UI.Color.FromArgb(255, 209, 52, 56));
 
         public event Action<DateTime>? OnScrubbedUtcChanged;
 
-        public DateTime CurrentScrubbedUtc => _scrubbedUtcTime;
+        public DateTime CurrentScrubbedUtc => _isLiveMode ? DateTime.UtcNow : _scrubbedUtcTime;
+
+        public bool IsLiveMode => _isLiveMode;
+
+        public void TickLive()
+        {
+            if (!_isLiveMode) return;
+            _scrubbedUtcTime = DateTime.UtcNow;
+            UpdateDisplay();
+        }
 
         public ChronosView()
         {
@@ -59,10 +75,10 @@ namespace Tymra.UI
 
                 Brush brush = slot.Status switch
                 {
-                    MatrixOverlapStatus.GoldenOverlap => new SolidColorBrush(Windows.UI.Color.FromArgb(255, 16, 124, 65)),  // Green
-                    MatrixOverlapStatus.ShoulderAllowed => new SolidColorBrush(Windows.UI.Color.FromArgb(255, 255, 185, 0)), // Amber
-                    MatrixOverlapStatus.HolidayRestricted => new SolidColorBrush(Windows.UI.Color.FromArgb(255, 230, 120, 0)),
-                    _ => new SolidColorBrush(Windows.UI.Color.FromArgb(255, 209, 52, 56))                                   // Red
+                    MatrixOverlapStatus.GoldenOverlap => GoldenBrush,
+                    MatrixOverlapStatus.ShoulderAllowed => ShoulderBrush,
+                    MatrixOverlapStatus.HolidayRestricted => HolidayBrush,
+                    _ => ConflictBrush
                 };
 
                 _matrixSlots.Add(new MatrixSlotDisplayItem(
@@ -85,18 +101,20 @@ namespace Tymra.UI
 
                 MatrixStatusPill.Background = currentActiveSlot.Status switch
                 {
-                    MatrixOverlapStatus.GoldenOverlap => new SolidColorBrush(Windows.UI.Color.FromArgb(255, 16, 124, 65)),
-                    MatrixOverlapStatus.ShoulderAllowed => new SolidColorBrush(Windows.UI.Color.FromArgb(255, 255, 185, 0)),
-                    MatrixOverlapStatus.HolidayRestricted => new SolidColorBrush(Windows.UI.Color.FromArgb(255, 230, 120, 0)),
-                    _ => new SolidColorBrush(Windows.UI.Color.FromArgb(255, 209, 52, 56))
+                    MatrixOverlapStatus.GoldenOverlap => GoldenBrush,
+                    MatrixOverlapStatus.ShoulderAllowed => ShoulderBrush,
+                    MatrixOverlapStatus.HolidayRestricted => HolidayBrush,
+                    _ => ConflictBrush
                 };
             }
         }
 
         private void TimeScrubberSlider_ValueChanged(object sender, Microsoft.UI.Xaml.Controls.Primitives.RangeBaseValueChangedEventArgs e)
         {
+            if (_suppressSliderEvent) return;
             double minutes = e.NewValue;
-            _scrubbedUtcTime = DateTime.UtcNow.AddMinutes(minutes);
+            _isLiveMode = Math.Abs(minutes) < 0.5;
+            _scrubbedUtcTime = _isLiveMode ? DateTime.UtcNow : DateTime.UtcNow.AddMinutes(minutes);
 
             UpdateDisplay();
             RefreshMatrix();
@@ -105,7 +123,16 @@ namespace Tymra.UI
 
         private void SyncNowButton_Click(object sender, RoutedEventArgs e)
         {
-            TimeScrubberSlider.Value = 0;
+            _isLiveMode = true;
+            _suppressSliderEvent = true;
+            try
+            {
+                TimeScrubberSlider.Value = 0;
+            }
+            finally
+            {
+                _suppressSliderEvent = false;
+            }
             _scrubbedUtcTime = DateTime.UtcNow;
 
             UpdateDisplay();
@@ -117,8 +144,10 @@ namespace Tymra.UI
         {
             if (sender is Button btn && btn.Tag is int hourOffset)
             {
-                double currentSliderMinutes = TimeScrubberSlider.Value;
-                TimeScrubberSlider.Value = currentSliderMinutes + (hourOffset * 60);
+                // Snap cleanly to the clicked slot's exact UTC hour (avoids minute drift).
+                DateTime targetSlotUtc = _scrubbedUtcTime.Date.AddHours(_scrubbedUtcTime.Hour + hourOffset);
+                double minutesFromNow = Math.Clamp((targetSlotUtc - DateTime.UtcNow).TotalMinutes, -1440, 1440);
+                TimeScrubberSlider.Value = Math.Round(minutesFromNow / 15.0) * 15.0;
             }
         }
 
@@ -165,47 +194,62 @@ namespace Tymra.UI
             }
         }
 
-        private void ExportAlarmButton_Click(object sender, RoutedEventArgs e)
+        private async void ExportAlarmButton_Click(object sender, RoutedEventArgs e)
         {
-            DateTime local = _scrubbedUtcTime.ToLocalTime();
-            var timeOfDay = new TimeOnly(local.Hour, local.Minute);
+            DateTime local = CurrentScrubbedUtc.ToLocalTime();
+            if (local <= DateTime.Now)
+            {
+                ExportCountdownPreviewText.Text = "Cannot export a past time — scrub forward into the future first.";
+                return;
+            }
+
+            var timeOfDay = new TimeOnly(local.Hour, local.Minute, local.Second);
 
             var engine = MainWindow.Current?.AlarmEngine;
-            if (engine == null) return;
+            var repo = MainWindow.Current?.AlarmRepository;
+            if (engine == null || repo == null) return;
 
-            string dbPath = Path.Combine(AppContext.BaseDirectory, "tymra.db");
-            var repo = new AlarmPersistenceRepository(dbPath);
-
-            Guid id = engine.CreateAlarm($"Meeting: {local:MMM d, h:mm tt}", timeOfDay, AlarmDays.None, "Alert_01", 10, DateTime.Now);
+            Guid id = engine.CreateAlarm(
+                $"Meeting: {local:MMM d, h:mm tt}",
+                timeOfDay,
+                AlarmDays.None,
+                "Alert_01",
+                10,
+                DateTime.Now,
+                explicitNextOccurrence: local);
             var item = engine.GetAlarm(id);
             if (item != null)
             {
                 repo.SaveAlarm(item);
-                NotificationService.SendTimerToast("Meeting Alarm Scheduled", $"Alarm created for {local:dddd h:mm tt} ({AlarmEngine.FormatTimeUntil(item.NextOccurrence, DateTime.Now)}).");
+                string countdown = AlarmEngine.FormatTimeUntil(item.NextOccurrence, DateTime.Now);
+                NotificationService.SendTimerToast("Meeting Alarm Scheduled", $"Alarm created for {local:dddd h:mm:ss tt} ({countdown}).");
+                ExportCountdownPreviewText.Text = $"✓ Alarm saved for {local:dddd h:mm:ss tt} ({countdown}).";
+                await System.Threading.Tasks.Task.Delay(3000);
+                UpdateDisplay();
             }
         }
 
         private void CopyEpochButton_Click(object sender, RoutedEventArgs e)
         {
-            long epoch = new DateTimeOffset(_scrubbedUtcTime, TimeSpan.Zero).ToUnixTimeSeconds();
-            CopyToClipboard(epoch.ToString());
+            long epoch = new DateTimeOffset(CurrentScrubbedUtc, TimeSpan.Zero).ToUnixTimeSeconds();
+            CopyToClipboardWithFeedback(epoch.ToString(), sender as Button);
         }
 
         private void CopyEpochMsButton_Click(object sender, RoutedEventArgs e)
         {
-            long epochMs = new DateTimeOffset(_scrubbedUtcTime, TimeSpan.Zero).ToUnixTimeMilliseconds();
-            CopyToClipboard(epochMs.ToString());
+            long epochMs = new DateTimeOffset(CurrentScrubbedUtc, TimeSpan.Zero).ToUnixTimeMilliseconds();
+            CopyToClipboardWithFeedback(epochMs.ToString(), sender as Button);
         }
 
         private void CopyIsoButton_Click(object sender, RoutedEventArgs e)
         {
-            CopyToClipboard(_scrubbedUtcTime.ToString("yyyy-MM-ddTHH:mm:ssZ"));
+            CopyToClipboardWithFeedback(CurrentScrubbedUtc.ToString("yyyy-MM-ddTHH:mm:ssZ"), sender as Button);
         }
 
         private void CopyDiscordButton_Click(object sender, RoutedEventArgs e)
         {
-            long epoch = new DateTimeOffset(_scrubbedUtcTime, TimeSpan.Zero).ToUnixTimeSeconds();
-            CopyToClipboard($"<t:{epoch}:F>");
+            long epoch = new DateTimeOffset(CurrentScrubbedUtc, TimeSpan.Zero).ToUnixTimeSeconds();
+            CopyToClipboardWithFeedback($"<t:{epoch}:F>", sender as Button);
         }
 
         private void CopyMeetingSummaryButton_Click(object sender, RoutedEventArgs e)
@@ -213,25 +257,33 @@ namespace Tymra.UI
             var engine = MainWindow.Current?.WorldClockEngine;
             if (engine == null) return;
 
-            var cities = engine.GetScrubbedCities(_scrubbedUtcTime);
+            var utc = CurrentScrubbedUtc;
+            var cities = engine.GetScrubbedCities(utc);
             var sb = new StringBuilder();
 
             sb.AppendLine("📅 International Meeting Schedule Alignment:");
-            sb.AppendLine($"• UTC Time: {_scrubbedUtcTime:yyyy-MM-dd HH:mm} UTC");
+            sb.AppendLine($"• UTC Time: {utc:yyyy-MM-dd HH:mm} UTC");
 
             foreach (var c in cities)
             {
                 sb.AppendLine($"• {c.CityName} ({c.CountryName}): {c.CurrentLocalTime:h:mm tt, ddd MMM d} ({c.OffsetLabel})");
             }
 
-            CopyToClipboard(sb.ToString());
+            CopyToClipboardWithFeedback(sb.ToString(), sender as Button);
         }
 
-        private static void CopyToClipboard(string text)
+        private async void CopyToClipboardWithFeedback(string text, Button? sourceButton)
         {
             var package = new DataPackage();
             package.SetText(text);
             Clipboard.SetContent(package);
+
+            if (sourceButton != null && sourceButton.Content is string original && !original.StartsWith("✓"))
+            {
+                sourceButton.Content = "✓ Copied";
+                await System.Threading.Tasks.Task.Delay(1500);
+                sourceButton.Content = original;
+            }
         }
     }
 }

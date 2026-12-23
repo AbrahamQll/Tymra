@@ -36,6 +36,21 @@ public static class SingleInstanceLock
     {
         try
         {
+            // If called from inside the running main instance, directly restore its own window
+            if (MainWindow.Current != null)
+            {
+                IntPtr mainHwnd = WinRT.Interop.WindowNative.GetWindowHandle(MainWindow.Current);
+                if (mainHwnd != IntPtr.Zero)
+                {
+                    if (IsIconic(mainHwnd))
+                    {
+                        ShowWindow(mainHwnd, SW_RESTORE);
+                    }
+                    SetForegroundWindow(mainHwnd);
+                    return;
+                }
+            }
+
             var current = Process.GetCurrentProcess();
             foreach (var process in Process.GetProcessesByName(current.ProcessName))
             {

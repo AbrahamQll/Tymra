@@ -81,6 +81,8 @@ public class TaskTimerManager
             _activeEntryId = null;
             CurrentProject = null;
             CurrentTask = null;
+            CurrentHourlyRate = 0.0;
+            CurrentIsBillable = false;
 
             return stoppedId;
         }

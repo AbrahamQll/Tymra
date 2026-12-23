@@ -115,7 +115,7 @@ public static class SolarCalculator
                        (Math.Cos(latRad) * Math.Cos(delta));
 
         // Polar Day / Polar Night check: argument outside [-1, 1]
-        if (cosHa < -1.0 || cosHa > 1.0)
+        if (double.IsNaN(cosHa) || cosHa < -1.0 || cosHa > 1.0)
         {
             return null;
         }

@@ -17,8 +17,7 @@ namespace Tymra.UI
 
             this.SystemBackdrop = new MicaBackdrop();
 
-            string dbPath = Path.Combine(AppContext.BaseDirectory, "tymra.db");
-            _repository = new WorkTrackingRepository(dbPath);
+            _repository = MainWindow.Current?.WorkRepository ?? new WorkTrackingRepository(App.DatabasePath);
 
             IntPtr hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
             var windowId = Microsoft.UI.Win32Interop.GetWindowIdFromWindow(hwnd);
@@ -31,9 +30,11 @@ namespace Tymra.UI
                 presenter.IsResizable = false;
             }
 
-            _timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
+            _timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
             _timer.Tick += Timer_Tick;
             _timer.Start();
+
+            this.Closed += (_, _) => _timer.Stop();
         }
 
         private void Timer_Tick(object? sender, object e)

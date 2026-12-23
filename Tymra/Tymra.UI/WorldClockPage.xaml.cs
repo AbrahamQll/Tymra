@@ -183,21 +183,52 @@ namespace Tymra.UI
         private readonly DispatcherTimer _renderTimer;
         private readonly ObservableCollection<CityCardViewModel> _cityViewModels = new();
         private readonly ObservableCollection<NtpPeerDisplayItem> _ntpPeers = new();
-        private readonly CityDatabaseService _cityDatabase = new();
-        private readonly MultiPeerNtpEngine _ntpEngine = new();
+        private readonly CityDatabaseService _cityDatabase;
+        private readonly MultiPeerNtpEngine _ntpEngine;
         private WorldCityPersistenceRepository? _repository;
+        private System.Threading.CancellationTokenSource? _ntpCts;
+        private readonly Dictionary<string, SolidColorBrush> _zoneBrushCache = new(StringComparer.OrdinalIgnoreCase);
+
+        private static readonly SolidColorBrush TodayBgBrush = new(Windows.UI.Color.FromArgb(30, 0, 180, 255));
+        private static readonly SolidColorBrush TodayTextBrush = new(Windows.UI.Color.FromArgb(255, 0, 200, 255));
+        private static readonly SolidColorBrush TomorrowBgBrush = new(Windows.UI.Color.FromArgb(35, 16, 124, 65));
+        private static readonly SolidColorBrush TomorrowTextBrush = new(Windows.UI.Color.FromArgb(255, 50, 200, 100));
+        private static readonly SolidColorBrush YesterdayBgBrush = new(Windows.UI.Color.FromArgb(35, 209, 52, 56));
+        private static readonly SolidColorBrush YesterdayTextBrush = new(Windows.UI.Color.FromArgb(255, 255, 100, 100));
+
+        private static readonly SolidColorBrush GreenBorderBrush = new(Windows.UI.Color.FromArgb(255, 16, 180, 80));
+        private static readonly SolidColorBrush GreenGlowBrush = new(Windows.UI.Color.FromArgb(25, 16, 180, 80));
+        private static readonly SolidColorBrush GreenAccentBrush = new(Windows.UI.Color.FromArgb(255, 50, 220, 120));
+
+        private static readonly SolidColorBrush DayBorderBrush = new(Windows.UI.Color.FromArgb(255, 255, 185, 0));
+        private static readonly SolidColorBrush DayGlowBrush = new(Windows.UI.Color.FromArgb(25, 255, 185, 0));
+        private static readonly SolidColorBrush DayAccentBrush = new(Windows.UI.Color.FromArgb(255, 255, 200, 50));
+
+        private static readonly SolidColorBrush DuskBorderBrush = new(Windows.UI.Color.FromArgb(255, 255, 140, 0));
+        private static readonly SolidColorBrush DuskGlowBrush = new(Windows.UI.Color.FromArgb(25, 255, 140, 0));
+        private static readonly SolidColorBrush DuskAccentBrush = new(Windows.UI.Color.FromArgb(255, 255, 160, 50));
+
+        private static readonly SolidColorBrush NightBorderBrush = new(Windows.UI.Color.FromArgb(255, 0, 150, 255));
+        private static readonly SolidColorBrush NightGlowBrush = new(Windows.UI.Color.FromArgb(20, 0, 150, 255));
+        private static readonly SolidColorBrush NightAccentBrush = new(Windows.UI.Color.FromArgb(255, 0, 180, 255));
+
+        private static readonly SolidColorBrush NtpOnlineBrush = new(Windows.UI.Color.FromArgb(255, 16, 124, 65));
+        private static readonly SolidColorBrush NtpTimeoutBrush = new(Windows.UI.Color.FromArgb(255, 209, 52, 56));
+        private static readonly SolidColorBrush NtpOtherBrush = new(Windows.UI.Color.FromArgb(255, 128, 128, 128));
 
         public WorldClockPage()
         {
             this.InitializeComponent();
+            this.NavigationCacheMode = NavigationCacheMode.Required;
 
             CityCardsGridView.ItemsSource = _cityViewModels;
             NtpPeersListView.ItemsSource = _ntpPeers;
 
-            string dbPath = Path.Combine(AppContext.BaseDirectory, "tymra.db");
-            _repository = new WorldCityPersistenceRepository(dbPath);
+            _repository = MainWindow.Current?.WorldCityRepository;
+            _cityDatabase = MainWindow.Current?.CityDatabase ?? new CityDatabaseService();
+            _ntpEngine = MainWindow.Current?.NtpEngine ?? new MultiPeerNtpEngine();
 
-            _renderTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(50) };
+            _renderTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
             _renderTimer.Tick += RenderTimer_Tick;
 
             ChronosControl.OnScrubbedUtcChanged += (scrubbedUtc) =>
@@ -205,7 +236,24 @@ namespace Tymra.UI
                 RefreshCityCards(scrubbedUtc);
             };
 
-            _ = _cityDatabase.InitializeAsync();
+            _ = InitializeCityDatabaseAsync();
+        }
+
+        private async Task InitializeCityDatabaseAsync()
+        {
+            if (!_cityDatabase.IsLoaded)
+            {
+                CitySearchBox.PlaceholderText = "Loading global city database...";
+            }
+            await _cityDatabase.InitializeAsync();
+            if (!string.IsNullOrWhiteSpace(_cityDatabase.LastLoadError))
+            {
+                AppLogger.LogError("WORLDCLOCK_DB", _cityDatabase.LastLoadError);
+            }
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                CitySearchBox.PlaceholderText = $"Search {_cityDatabase.LoadedCount:N0} global cities by name or country...";
+            });
         }
 
         protected override void OnNavigatedTo(NavigationEventArgs e)
@@ -215,13 +263,22 @@ namespace Tymra.UI
             RefreshCityCards(ChronosControl.CurrentScrubbedUtc);
             _renderTimer.Start();
 
-            _ = RunNtpDiagnosticsAsync();
+            DateTime lastCheck = MainWindow.Current?.LastNtpCheckUtc ?? DateTime.MinValue;
+            if ((DateTime.UtcNow - lastCheck).TotalMinutes >= 5)
+            {
+                _ = RunNtpDiagnosticsAsync();
+            }
+            else if (MainWindow.Current?.LastNtpResult is NtpConsensusResult cached && _ntpPeers.Count == 0)
+            {
+                ApplyNtpResultToUi(cached);
+            }
         }
 
         protected override void OnNavigatedFrom(NavigationEventArgs e)
         {
             base.OnNavigatedFrom(e);
             _renderTimer.Stop();
+            _ntpCts?.Cancel();
         }
 
         private void RestoreAndSyncCitiesFromDb()
@@ -270,6 +327,7 @@ namespace Tymra.UI
         {
             if (ChronosControl != null)
             {
+                ChronosControl.TickLive();
                 RefreshCityCards(ChronosControl.CurrentScrubbedUtc);
             }
         }
@@ -284,42 +342,60 @@ namespace Tymra.UI
             while (_cityViewModels.Count < cities.Count) _cityViewModels.Add(new CityCardViewModel());
             while (_cityViewModels.Count > cities.Count) _cityViewModels.RemoveAt(_cityViewModels.Count - 1);
 
+            if (EmptyCitiesText != null)
+            {
+                EmptyCitiesText.Visibility = cities.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+            }
+
+            TimeSpan localUtcOffset = TimeZoneInfo.Local.GetUtcOffset(referenceUtc);
+
             for (int i = 0; i < cities.Count; i++)
             {
                 var city = cities[i];
                 var vm = _cityViewModels[i];
 
-                vm.Id = city.Id;
-                vm.CityName = city.CityName;
-                vm.CountryAndOffset = $"{city.CountryName} · {city.OffsetLabel}";
-                vm.FormattedLocalTime = city.CurrentLocalTime.ToString("h:mm:ss tt");
-                vm.FormattedLocalDate = city.CurrentLocalTime.ToString("dddd, MMM d, yyyy");
+                string countryAndOffset = $"{city.CountryName} · {city.OffsetLabel}";
+                string formattedTime = city.CurrentLocalTime.ToString("h:mm:ss tt");
+                string formattedDate = city.CurrentLocalTime.ToString("dddd, MMM d, yyyy");
+
+                if (vm.Id != city.Id) vm.Id = city.Id;
+                if (vm.CityName != city.CityName) vm.CityName = city.CityName;
+                if (vm.CountryAndOffset != countryAndOffset) vm.CountryAndOffset = countryAndOffset;
+                if (vm.FormattedLocalTime != formattedTime) vm.FormattedLocalTime = formattedTime;
+                if (vm.FormattedLocalDate != formattedDate) vm.FormattedLocalDate = formattedDate;
 
                 // Day Difference Pill
+                string dayLabel;
+                Brush dayBg, dayFg;
                 if (city.DayDifference == 0)
                 {
-                    vm.DayDiffLabel = "Today";
-                    vm.DayDiffBackground = new SolidColorBrush(Windows.UI.Color.FromArgb(30, 0, 180, 255));
-                    vm.DayDiffTextBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0, 200, 255));
+                    dayLabel = "Today";
+                    dayBg = TodayBgBrush;
+                    dayFg = TodayTextBrush;
                 }
                 else if (city.DayDifference > 0)
                 {
-                    vm.DayDiffLabel = $"+{city.DayDifference}d (Tomorrow)";
-                    vm.DayDiffBackground = new SolidColorBrush(Windows.UI.Color.FromArgb(35, 16, 124, 65));
-                    vm.DayDiffTextBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 50, 200, 100));
+                    dayLabel = $"+{city.DayDifference}d (Tomorrow)";
+                    dayBg = TomorrowBgBrush;
+                    dayFg = TomorrowTextBrush;
                 }
                 else
                 {
-                    vm.DayDiffLabel = $"{city.DayDifference}d (Yesterday)";
-                    vm.DayDiffBackground = new SolidColorBrush(Windows.UI.Color.FromArgb(35, 209, 52, 56));
-                    vm.DayDiffTextBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 255, 100, 100));
+                    dayLabel = $"{city.DayDifference}d (Yesterday)";
+                    dayBg = YesterdayBgBrush;
+                    dayFg = YesterdayTextBrush;
                 }
+                if (vm.DayDiffLabel != dayLabel) vm.DayDiffLabel = dayLabel;
+                if (!ReferenceEquals(vm.DayDiffBackground, dayBg)) vm.DayDiffBackground = dayBg;
+                if (!ReferenceEquals(vm.DayDiffTextBrush, dayFg)) vm.DayDiffTextBrush = dayFg;
 
                 // NOAA Solar Altitude & State
-                vm.SolarSymbol = city.SolarInfo.Symbol;
-                vm.SolarStateDescription = city.SolarInfo.StateDescription;
-                vm.SolarElevationText = $"Alt: {city.SolarInfo.SolarElevationDegrees:+0.0;-0.0;0.0}°";
+                string elevationText = $"Alt: {city.SolarInfo.SolarElevationDegrees:+0.0;-0.0;0.0}°";
+                if (vm.SolarSymbol != city.SolarInfo.Symbol) vm.SolarSymbol = city.SolarInfo.Symbol;
+                if (vm.SolarStateDescription != city.SolarInfo.StateDescription) vm.SolarStateDescription = city.SolarInfo.StateDescription;
+                if (vm.SolarElevationText != elevationText) vm.SolarElevationText = elevationText;
 
+                string solarTimes;
                 if (city.SolarInfo.SunriseUtc.HasValue && city.SolarInfo.SunsetUtc.HasValue)
                 {
                     var tz = WorldClockEngine.ResolveTimeZone(city.TimeZoneId);
@@ -329,83 +405,87 @@ namespace Tymra.UI
                     DateTime riseLocal = TimeZoneInfo.ConvertTimeFromUtc(riseUtc, tz);
                     DateTime setLocal = TimeZoneInfo.ConvertTimeFromUtc(setUtc, tz);
 
-                    vm.SolarTimesText = $"Rise {riseLocal:h:mm tt} · Set {setLocal:h:mm tt}";
+                    solarTimes = $"Rise {riseLocal:h:mm tt} · Set {setLocal:h:mm tt}";
                 }
                 else
                 {
-                    vm.SolarTimesText = city.SolarInfo.State == SolarState.MidnightSun ? "24h Continuous Sunlight" : "24h Continuous Night";
+                    solarTimes = city.SolarInfo.State == SolarState.MidnightSun ? "24h Continuous Sunlight" : "24h Continuous Night";
                 }
+                if (vm.SolarTimesText != solarTimes) vm.SolarTimesText = solarTimes;
 
                 // Workweek & Overlap Zone
-                vm.WorkdayStatusLabel = city.WorkdayInfo.ZoneLabel;
-                vm.ZoneBackgroundBrush = new SolidColorBrush(ParseHexColor(city.WorkdayInfo.ZoneColorHex));
-                vm.DstWarningText = city.UpcomingDstAlert ?? "";
+                var zoneBrush = GetCachedZoneBrush(city.WorkdayInfo.ZoneColorHex);
+                string dstText = city.UpcomingDstAlert ?? "";
+                if (vm.WorkdayStatusLabel != city.WorkdayInfo.ZoneLabel) vm.WorkdayStatusLabel = city.WorkdayInfo.ZoneLabel;
+                if (!ReferenceEquals(vm.ZoneBackgroundBrush, zoneBrush)) vm.ZoneBackgroundBrush = zoneBrush;
+                if (vm.DstWarningText != dstText) vm.DstWarningText = dstText;
 
-                // Circadian Phase Shift Calculation
-                var homeCity = cities[0];
-                var circadian = engine.CalculateCircadianPhaseShift(homeCity.Id, city.Id, referenceUtc);
-                if (circadian != null && city.Id != homeCity.Id)
+                // Circadian Phase Shift Calculation relative to the user's local system timezone
+                double diffHours = Math.Round((city.UtcOffset - localUtcOffset).TotalHours, 1);
+                string circadianSummary;
+                double alertness;
+                if (Math.Abs(diffHours) < 0.01)
                 {
-                    vm.CircadianSummaryText = $"Body Lag: {circadian.TimeDifferenceHours:+0.0;-0.0;0.0}h ({circadian.Direction}) · ~{circadian.EstimatedAdaptationDays}d adapt";
-                    int hour = city.CurrentLocalTime.Hour;
-                    vm.CircadianAlertnessPercent = (hour >= 9 && hour <= 18) ? 90.0 : (hour >= 6 && hour < 22 ? 50.0 : 15.0);
+                    circadianSummary = "Matches Local System Timezone (0h lag)";
+                    alertness = 100.0;
                 }
                 else
                 {
-                    vm.CircadianSummaryText = "Reference Baseline (Home Rhythm)";
-                    vm.CircadianAlertnessPercent = 100.0;
+                    string direction = diffHours > 0 ? "Eastward" : "Westward";
+                    int adaptDays = diffHours > 0
+                        ? Math.Max(1, (int)Math.Ceiling(Math.Abs(diffHours)))
+                        : Math.Max(1, (int)Math.Ceiling(Math.Abs(diffHours) / 1.5));
+                    circadianSummary = $"Body Lag: {diffHours:+0.0;-0.0;0.0}h ({direction}) · ~{adaptDays}d adapt";
+                    int hour = city.CurrentLocalTime.Hour;
+                    alertness = (hour >= 9 && hour <= 18) ? 90.0 : (hour >= 6 && hour < 22 ? 50.0 : 15.0);
                 }
+                if (vm.CircadianSummaryText != circadianSummary) vm.CircadianSummaryText = circadianSummary;
+                if (Math.Abs(vm.CircadianAlertnessPercent - alertness) > 0.01) vm.CircadianAlertnessPercent = alertness;
 
                 UpdateVmUnderglow(vm, city);
             }
+        }
+
+        private SolidColorBrush GetCachedZoneBrush(string hex)
+        {
+            if (!_zoneBrushCache.TryGetValue(hex, out var brush))
+            {
+                brush = new SolidColorBrush(ColorHelper.ParseHexColor(hex, 0, 0, 0));
+                _zoneBrushCache[hex] = brush;
+            }
+            return brush;
         }
 
         private static void UpdateVmUnderglow(CityCardViewModel vm, WorldCityItem city)
         {
             if (city.WorkdayInfo.Zone == WorkOverlapZone.GreenCoreWork)
             {
-                vm.CardBorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 16, 180, 80));
-                vm.NeonGlowBackgroundBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(25, 16, 180, 80));
-                vm.AccentTextBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 50, 220, 120));
-                vm.StatusBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 16, 180, 80));
+                vm.CardBorderBrush = GreenBorderBrush;
+                vm.NeonGlowBackgroundBrush = GreenGlowBrush;
+                vm.AccentTextBrush = GreenAccentBrush;
+                vm.StatusBrush = GreenBorderBrush;
             }
             else if (city.SolarInfo.State == SolarState.Daylight || city.SolarInfo.State == SolarState.MidnightSun)
             {
-                vm.CardBorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 255, 185, 0));
-                vm.NeonGlowBackgroundBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(25, 255, 185, 0));
-                vm.AccentTextBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 255, 200, 50));
-                vm.StatusBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 255, 185, 0));
+                vm.CardBorderBrush = DayBorderBrush;
+                vm.NeonGlowBackgroundBrush = DayGlowBrush;
+                vm.AccentTextBrush = DayAccentBrush;
+                vm.StatusBrush = DayBorderBrush;
             }
             else if (city.SolarInfo.State is SolarState.GoldenHour or SolarState.CivilTwilight)
             {
-                vm.CardBorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 255, 140, 0));
-                vm.NeonGlowBackgroundBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(25, 255, 140, 0));
-                vm.AccentTextBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 255, 160, 50));
-                vm.StatusBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 255, 140, 0));
+                vm.CardBorderBrush = DuskBorderBrush;
+                vm.NeonGlowBackgroundBrush = DuskGlowBrush;
+                vm.AccentTextBrush = DuskAccentBrush;
+                vm.StatusBrush = DuskBorderBrush;
             }
             else
             {
-                vm.CardBorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0, 150, 255));
-                vm.NeonGlowBackgroundBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(20, 0, 150, 255));
-                vm.AccentTextBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0, 180, 255));
-                vm.StatusBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0, 150, 255));
+                vm.CardBorderBrush = NightBorderBrush;
+                vm.NeonGlowBackgroundBrush = NightGlowBrush;
+                vm.AccentTextBrush = NightAccentBrush;
+                vm.StatusBrush = NightBorderBrush;
             }
-        }
-
-        private static Windows.UI.Color ParseHexColor(string hex)
-        {
-            hex = hex.Replace("#", "");
-            byte a = 255;
-            byte r = 0, g = 0, b = 0;
-
-            if (hex.Length == 6)
-            {
-                r = Convert.ToByte(hex[..2], 16);
-                g = Convert.ToByte(hex.Substring(2, 2), 16);
-                b = Convert.ToByte(hex.Substring(4, 2), 16);
-            }
-
-            return Windows.UI.Color.FromArgb(a, r, g, b);
         }
 
         private void CitySearchBox_TextChanged(AutoSuggestBox sender, AutoSuggestBoxTextChangedEventArgs args)
@@ -425,9 +505,15 @@ namespace Tymra.UI
             }
         }
 
-        private void CitySearchBox_SuggestionChosen(AutoSuggestBox sender, AutoSuggestBoxSuggestionChosenEventArgs args)
+        private void CitySearchBox_QuerySubmitted(AutoSuggestBox sender, AutoSuggestBoxQuerySubmittedEventArgs args)
         {
-            if (args.SelectedItem is CityRecord city)
+            CityRecord? city = args.ChosenSuggestion as CityRecord;
+            if (city == null && !string.IsNullOrWhiteSpace(args.QueryText))
+            {
+                city = _cityDatabase.SearchCities(args.QueryText, 1).FirstOrDefault();
+            }
+
+            if (city != null)
             {
                 var engine = MainWindow.Current?.WorldClockEngine;
                 if (engine != null)
@@ -437,6 +523,7 @@ namespace Tymra.UI
                     _repository?.SaveCity(id, city.CityName, city.CountryName, city.CountryCode, city.TimeZoneId, city.Latitude, city.Longitude, sortOrder);
 
                     sender.Text = "";
+                    sender.ItemsSource = null;
                     RefreshCityCards(ChronosControl.CurrentScrubbedUtc);
                     ChronosControl.RefreshMatrix();
                 }
@@ -467,53 +554,82 @@ namespace Tymra.UI
             await RunNtpDiagnosticsAsync();
         }
 
+        private bool _isDiagnosingNtp;
+
         private async Task RunNtpDiagnosticsAsync()
         {
+            if (_isDiagnosingNtp) return;
+            _isDiagnosingNtp = true;
+
             NtpProgressRing.Visibility = Visibility.Visible;
             NtpProgressRing.IsActive = true;
             NtpRefreshIcon.Visibility = Visibility.Collapsed;
             CheckNtpButton.IsEnabled = false;
 
+            _ntpCts?.Cancel();
+            _ntpCts?.Dispose();
+            _ntpCts = new System.Threading.CancellationTokenSource();
+            var ct = _ntpCts.Token;
+
             try
             {
-                var result = await _ntpEngine.MeasureConsensusAsync(timeoutMs: 2500);
+                var result = await _ntpEngine.MeasureConsensusAsync(timeoutMs: 2500, cancellationToken: ct);
+                if (ct.IsCancellationRequested) return;
 
-                NtpStatusText.Text = result.IsSynchronized ? "Atomic Consensus Synchronized" : "Drift Verification Failed";
-                NtpStatusPill.Background = result.IsSynchronized
-                    ? new SolidColorBrush(Windows.UI.Color.FromArgb(255, 16, 124, 65))
-                    : new SolidColorBrush(Windows.UI.Color.FromArgb(255, 209, 52, 56));
-
-                NtpAccuracyRatingText.Text = result.AccuracyRating;
-                NtpDescriptionText.Text = result.AccuracyDescription;
-
-                _ntpPeers.Clear();
-                foreach (var peer in result.PeerResults)
+                if (MainWindow.Current != null)
                 {
-                    Brush statusBrush = peer.Status switch
-                    {
-                        NtpPeerStatus.Online => new SolidColorBrush(Windows.UI.Color.FromArgb(255, 16, 124, 65)),
-                        NtpPeerStatus.Timeout => new SolidColorBrush(Windows.UI.Color.FromArgb(255, 209, 52, 56)),
-                        _ => new SolidColorBrush(Windows.UI.Color.FromArgb(255, 128, 128, 128))
-                    };
-
-                    _ntpPeers.Add(new NtpPeerDisplayItem(
-                        ServerName: peer.ServerName,
-                        ResolvedIp: peer.ResolvedIp,
-                        OffsetMilliseconds: peer.OffsetMilliseconds,
-                        RoundTripDelayMilliseconds: peer.RoundTripDelayMilliseconds,
-                        PingText: $"Ping: {peer.RoundTripDelayMilliseconds:F1}ms",
-                        DriftText: $"Drift: {peer.OffsetMilliseconds:+0.0;-0.0;0.0}ms",
-                        StatusText: peer.Status == NtpPeerStatus.Online ? "ONLINE" : peer.Status.ToString().ToUpperInvariant(),
-                        StatusBackgroundBrush: statusBrush
-                    ));
+                    MainWindow.Current.LastNtpCheckUtc = DateTime.UtcNow;
+                    MainWindow.Current.LastNtpResult = result;
                 }
+
+                ApplyNtpResultToUi(result);
+            }
+            catch (OperationCanceledException)
+            {
+                // Navigation cancelled the in-flight NTP check
+            }
+            catch (ObjectDisposedException)
+            {
+                // CTS disposed during shutdown
             }
             finally
             {
+                _isDiagnosingNtp = false;
                 NtpProgressRing.IsActive = false;
                 NtpProgressRing.Visibility = Visibility.Collapsed;
                 NtpRefreshIcon.Visibility = Visibility.Visible;
                 CheckNtpButton.IsEnabled = true;
+            }
+        }
+
+        private void ApplyNtpResultToUi(NtpConsensusResult result)
+        {
+            NtpStatusText.Text = result.IsSynchronized ? "Atomic Consensus Synchronized" : "Drift Verification Failed";
+            NtpStatusPill.Background = result.IsSynchronized ? NtpOnlineBrush : NtpTimeoutBrush;
+
+            NtpAccuracyRatingText.Text = result.AccuracyRating;
+            NtpDescriptionText.Text = result.AccuracyDescription;
+
+            _ntpPeers.Clear();
+            foreach (var peer in result.PeerResults)
+            {
+                Brush statusBrush = peer.Status switch
+                {
+                    NtpPeerStatus.Online => NtpOnlineBrush,
+                    NtpPeerStatus.Timeout => NtpTimeoutBrush,
+                    _ => NtpOtherBrush
+                };
+
+                _ntpPeers.Add(new NtpPeerDisplayItem(
+                    ServerName: peer.ServerName,
+                    ResolvedIp: peer.ResolvedIp,
+                    OffsetMilliseconds: peer.OffsetMilliseconds,
+                    RoundTripDelayMilliseconds: peer.RoundTripDelayMilliseconds,
+                    PingText: $"Ping: {peer.RoundTripDelayMilliseconds:F1}ms",
+                    DriftText: $"Drift: {peer.OffsetMilliseconds:+0.0;-0.0;0.0}ms",
+                    StatusText: peer.Status == NtpPeerStatus.Online ? "ONLINE" : peer.Status.ToString().ToUpperInvariant(),
+                    StatusBackgroundBrush: statusBrush
+                ));
             }
         }
     }

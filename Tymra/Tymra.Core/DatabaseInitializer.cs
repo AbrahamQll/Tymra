@@ -17,7 +17,7 @@ public static class DatabaseInitializer
 
         using (var pragmaCmd = connection.CreateCommand())
         {
-            pragmaCmd.CommandText = "PRAGMA journal_mode=WAL;";
+            pragmaCmd.CommandText = "PRAGMA journal_mode=WAL; PRAGMA foreign_keys = ON;";
             pragmaCmd.ExecuteNonQuery();
         }
 
@@ -99,7 +99,9 @@ public static class DatabaseInitializer
             CREATE TABLE IF NOT EXISTS PipelineConnections (
                 SourceNodeId TEXT NOT NULL,
                 TargetNodeId TEXT NOT NULL,
-                PRIMARY KEY(SourceNodeId, TargetNodeId)
+                PRIMARY KEY(SourceNodeId, TargetNodeId),
+                FOREIGN KEY(SourceNodeId) REFERENCES PipelineNodes(Id) ON DELETE CASCADE,
+                FOREIGN KEY(TargetNodeId) REFERENCES PipelineNodes(Id) ON DELETE CASCADE
             );
 
             CREATE TABLE IF NOT EXISTS CountdownTimers (
@@ -141,6 +143,7 @@ public static class DatabaseInitializer
         cmd.ExecuteNonQuery();
 
         // Schema migrations for existing databases
+        TryAddColumn(connection, "Alarms", "TargetOccurrenceUnix", "INTEGER NULL");
         TryAddColumn(connection, "TimeEntries", "ProjectId", "TEXT NULL");
         TryAddColumn(connection, "TimeEntries", "Tags", "TEXT NOT NULL DEFAULT ''");
         TryAddColumn(connection, "TimeEntries", "SourceApp", "TEXT NOT NULL DEFAULT ''");
@@ -148,17 +151,33 @@ public static class DatabaseInitializer
         TryAddColumn(connection, "PipelineNodes", "SoundName", "TEXT DEFAULT 'Alert_01'");
     }
 
+    public static SqliteConnection OpenConnection(string connectionString)
+    {
+        var connection = new SqliteConnection(connectionString);
+        connection.Open();
+        using var pragmaCmd = connection.CreateCommand();
+        pragmaCmd.CommandText = "PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;";
+        pragmaCmd.ExecuteNonQuery();
+        return connection;
+    }
+
     private static void TryAddColumn(SqliteConnection connection, string table, string column, string definition)
     {
-        try
+        using (var checkCmd = connection.CreateCommand())
         {
-            using var cmd = connection.CreateCommand();
-            cmd.CommandText = $"ALTER TABLE {table} ADD COLUMN {column} {definition};";
-            cmd.ExecuteNonQuery();
+            checkCmd.CommandText = $"PRAGMA table_info({table});";
+            using var reader = checkCmd.ExecuteReader();
+            while (reader.Read())
+            {
+                if (string.Equals(reader.GetString(1), column, StringComparison.OrdinalIgnoreCase))
+                {
+                    return;
+                }
+            }
         }
-        catch
-        {
-            // Column already exists
-        }
+
+        using var cmd = connection.CreateCommand();
+        cmd.CommandText = $"ALTER TABLE {table} ADD COLUMN {column} {definition};";
+        cmd.ExecuteNonQuery();
     }
 }
