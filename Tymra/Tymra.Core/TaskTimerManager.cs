@@ -11,11 +11,36 @@ public class TaskTimerManager
     private long _startTicks;
     private long _startUnixSeconds;
 
-    public bool IsRunning { get; private set; }
-    public string? CurrentProject { get; private set; }
-    public string? CurrentTask { get; private set; }
-    public double CurrentHourlyRate { get; private set; }
-    public bool CurrentIsBillable { get; private set; }
+    private bool _isRunning;
+    private string? _currentProject;
+    private string? _currentTask;
+    private double _currentHourlyRate;
+    private bool _currentIsBillable;
+
+    public bool IsRunning
+    {
+        get { lock (_lock) return _isRunning; }
+    }
+
+    public string? CurrentProject
+    {
+        get { lock (_lock) return _currentProject; }
+    }
+
+    public string? CurrentTask
+    {
+        get { lock (_lock) return _currentTask; }
+    }
+
+    public double CurrentHourlyRate
+    {
+        get { lock (_lock) return _currentHourlyRate; }
+    }
+
+    public bool CurrentIsBillable
+    {
+        get { lock (_lock) return _currentIsBillable; }
+    }
 
     public TaskTimerManager(TimeEntryRepository repository)
     {
@@ -26,31 +51,39 @@ public class TaskTimerManager
     {
         lock (_lock)
         {
-            if (IsRunning)
+            if (_isRunning)
             {
                 Stop();
             }
 
-            CurrentProject = projectName;
-            CurrentTask = taskName;
-            CurrentHourlyRate = hourlyRate;
-            CurrentIsBillable = isBillable;
+            string safeProject = projectName ?? "";
+            string safeTask = taskName ?? "";
+            double safeRate = double.IsFinite(hourlyRate) ? hourlyRate : 0.0;
 
-            _startUnixSeconds = MonotonicClock.GetCurrentUnixTimeSeconds();
-            _startTicks = MonotonicClock.GetTimestampTicks();
+            long startUnix = MonotonicClock.GetCurrentUnixTimeSeconds();
+            long startTicks = MonotonicClock.GetTimestampTicks();
 
             var entry = new TimeEntry(
                 Id: 0,
-                ProjectName: projectName,
-                TaskName: taskName,
-                StartTimestampUnix: _startUnixSeconds,
+                ProjectName: safeProject,
+                TaskName: safeTask,
+                StartTimestampUnix: startUnix,
                 EndTimestampUnix: null,
-                HourlyRate: hourlyRate,
+                HourlyRate: safeRate,
                 IsBillable: isBillable
             );
 
-            _activeEntryId = _repository.Create(entry);
-            IsRunning = true;
+            // Persist first so a database failure never leaves partial in-memory state.
+            long createdId = _repository.Create(entry);
+
+            _activeEntryId = createdId;
+            _startUnixSeconds = startUnix;
+            _startTicks = startTicks;
+            _currentProject = safeProject;
+            _currentTask = safeTask;
+            _currentHourlyRate = safeRate;
+            _currentIsBillable = isBillable;
+            _isRunning = true;
         }
     }
 
@@ -58,10 +91,10 @@ public class TaskTimerManager
     {
         lock (_lock)
         {
-            if (!IsRunning) return TimeSpan.Zero;
+            if (!_isRunning) return TimeSpan.Zero;
 
             long currentTicks = MonotonicClock.GetTimestampTicks();
-            double seconds = MonotonicClock.GetElapsedSeconds(_startTicks, currentTicks);
+            double seconds = Math.Max(0.0, MonotonicClock.GetElapsedSeconds(_startTicks, currentTicks));
             return TimeSpan.FromSeconds(seconds);
         }
     }
@@ -70,19 +103,22 @@ public class TaskTimerManager
     {
         lock (_lock)
         {
-            if (!IsRunning || _activeEntryId == null) return null;
+            if (!_isRunning || _activeEntryId == null) return null;
 
-            long stopUnixSeconds = MonotonicClock.GetCurrentUnixTimeSeconds();
+            long currentTicks = MonotonicClock.GetTimestampTicks();
+            double elapsedSec = Math.Max(0.0, MonotonicClock.GetElapsedSeconds(_startTicks, currentTicks));
+            long stopUnixSeconds = Math.Max(_startUnixSeconds, _startUnixSeconds + (long)Math.Round(elapsedSec));
+
             _repository.StopTimer(_activeEntryId.Value, stopUnixSeconds);
 
             long stoppedId = _activeEntryId.Value;
 
-            IsRunning = false;
+            _isRunning = false;
             _activeEntryId = null;
-            CurrentProject = null;
-            CurrentTask = null;
-            CurrentHourlyRate = 0.0;
-            CurrentIsBillable = false;
+            _currentProject = null;
+            _currentTask = null;
+            _currentHourlyRate = 0.0;
+            _currentIsBillable = false;
 
             return stoppedId;
         }

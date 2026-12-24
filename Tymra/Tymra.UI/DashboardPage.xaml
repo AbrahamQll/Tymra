@@ -221,7 +221,7 @@
                             </Grid.ColumnDefinitions>
                             <StackPanel Grid.Column="0">
                                 <TextBlock Text="Billable Earnings" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
-                                <TextBlock x:Name="BillableAmountMetricText" Text="$0.00" FontSize="22" FontWeight="Bold" Foreground="#FFB900" FontFamily="Segoe UI Variable Display" Typography.NumeralAlignment="Tabular"/>
+                                <TextBlock x:Name="BillableAmountMetricText" Text="$0.00" FontSize="22" FontWeight="Bold" Foreground="#FFB900" FontFamily="Segoe UI Variable Display" Typography.NumeralAlignment="Tabular" TextWrapping="Wrap" TextTrimming="CharacterEllipsis"/>
                             </StackPanel>
                             <FontIcon Grid.Column="1" Glyph="&#xE9F9;" FontSize="20" Foreground="#FFB900" VerticalAlignment="Center"/>
                         </Grid>

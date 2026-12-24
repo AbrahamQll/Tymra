@@ -1,5 +1,4 @@
 ﻿using System;
-using System.Collections.Generic;
 
 namespace Tymra.Core;
 
@@ -33,7 +32,7 @@ public static class WorkweekIntelligence
 {
     public static WorkdayEvaluation Evaluate(DateTime localTime, string? countryCode)
     {
-        string country = countryCode?.Trim().ToUpperInvariant() ?? "US";
+        string country = string.IsNullOrWhiteSpace(countryCode) ? "US" : countryCode.Trim().ToUpperInvariant();
         var pattern = GetWeekendPattern(country);
 
         bool isWeekend = IsWeekendDay(localTime.DayOfWeek, pattern);
@@ -76,23 +75,25 @@ public static class WorkweekIntelligence
         return new WorkdayEvaluation(WorkOverlapZone.RedDeepSleep, "Deep Sleep Hours", "#FF334B", true, false, false, null);
     }
 
-    public static WeekendPattern GetWeekendPattern(string countryCode)
+    public static WeekendPattern GetWeekendPattern(string? countryCode)
     {
-        return countryCode switch
+        string normalized = string.IsNullOrWhiteSpace(countryCode) ? "US" : countryCode.Trim().ToUpperInvariant();
+
+        return normalized switch
         {
-            // Friday & Saturday Weekend
-            "SA" or "AE" or "QA" or "KW" or "OM" or "BH" or "EG" or "JO" or "IQ" or "DZ" or "LY" or "SY" or "YE" or "BD"
+            // Friday & Saturday Weekend (Note: UAE "AE" transitioned to Sat-Sun in Jan 2022)
+            "SA" or "QA" or "KW" or "OM" or "BH" or "EG" or "JO" or "IQ" or "DZ" or "LY" or "SY" or "YE" or "BD"
                 => WeekendPattern.FridaySaturday,
 
             // Friday-Only Weekend
             "IR" or "AF" or "DJ" or "SO"
                 => WeekendPattern.FridayOnly,
 
-            // Israel
+            // Israel (Sunday-Thursday workweek)
             "IL"
                 => WeekendPattern.IsraelSunThu,
 
-            // Standard Saturday & Sunday Weekend
+            // Standard Saturday & Sunday Weekend (includes AE since Jan 2022)
             _ => WeekendPattern.StandardSatSun
         };
     }
@@ -108,14 +109,17 @@ public static class WorkweekIntelligence
         };
     }
 
-    public static string? GetPublicHoliday(DateTime date, string countryCode)
+    public static string? GetPublicHoliday(DateTime date, string? countryCode)
     {
-        string country = (countryCode ?? "US").Trim().ToUpperInvariant();
+        string country = string.IsNullOrWhiteSpace(countryCode) ? "US" : countryCode.Trim().ToUpperInvariant();
         int month = date.Month;
         int day = date.Day;
 
-        // Global / Fixed New Year
-        if (month == 1 && day == 1) return "New Year's Day";
+        // Gregorian New Year's Day (excluded for countries where Jan 1 is not a public holiday)
+        if (month == 1 && day == 1 && country is not ("SA" or "IL" or "IR" or "AF"))
+        {
+            return "New Year's Day";
+        }
 
         switch (country)
         {
@@ -176,7 +180,13 @@ public static class WorkweekIntelligence
                 if (month == 12 && day == 25) return "Christmas Day";
                 break;
 
-            case "DE" or "IT" or "ES":
+            case "ES":
+                if (month == 5 && day == 1) return "International Labor Day";
+                if (month == 10 && day == 12) return "National Day of Spain";
+                if (month == 12 && day == 25) return "Christmas Day";
+                break;
+
+            case "DE" or "IT":
                 if (month == 5 && day == 1) return "International Labor Day";
                 if (month == 12 && day == 25) return "Christmas Day";
                 if (month == 12 && day == 26) return "Saint Stephen's Day";

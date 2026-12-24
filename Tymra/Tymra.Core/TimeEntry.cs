@@ -8,4 +8,7 @@ public record TimeEntry(
     long? EndTimestampUnix,
     double HourlyRate,
     bool IsBillable
-);
+)
+{
+    public decimal ExactHourlyRate => double.IsFinite(HourlyRate) && HourlyRate > 0.0 ? (decimal)HourlyRate : 0.00m;
+}

@@ -1,6 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
-using System.Linq;
+using System.Globalization;
 
 namespace Tymra.Core;
 
@@ -54,27 +54,43 @@ public record WorkTimeEntry(
         }
     }
 
-    public string FormattedDuration => $"{(int)Duration.TotalHours:D1}:{Duration.Minutes:D2}:{Duration.Seconds:D2}";
+    public string FormattedDuration
+    {
+        get
+        {
+            var d = Duration;
+            return string.Create(CultureInfo.InvariantCulture, $"{(int)d.TotalHours:D1}:{d.Minutes:D2}:{d.Seconds:D2}");
+        }
+    }
 
     public string FormattedTimeRange
     {
         get
         {
             var start = DateTimeOffset.FromUnixTimeSeconds(StartTimestampUnix).ToLocalTime();
+            string startStr = start.ToString("HH:mm", CultureInfo.InvariantCulture);
             if (EndTimestampUnix.HasValue)
             {
                 var end = DateTimeOffset.FromUnixTimeSeconds(EndTimestampUnix.Value).ToLocalTime();
                 int dayDiff = (end.Date - start.Date).Days;
-                string suffix = dayDiff > 0 ? $" (+{dayDiff}d)" : "";
-                return $"{start:HH:mm} - {end:HH:mm}{suffix}";
+                string suffix = dayDiff > 0 ? string.Create(CultureInfo.InvariantCulture, $" (+{dayDiff}d)") : "";
+                return $"{startStr} - {end.ToString("HH:mm", CultureInfo.InvariantCulture)}{suffix}";
             }
-            return $"{start:HH:mm} - Active";
+            return $"{startStr} - Active";
         }
     }
 
-    public string FormattedDate => DateTimeOffset.FromUnixTimeSeconds(StartTimestampUnix).ToLocalTime().ToString("dd/MM/yyyy");
+    public string FormattedDate => DateTimeOffset.FromUnixTimeSeconds(StartTimestampUnix).ToLocalTime().ToString("dd/MM/yyyy", CultureInfo.InvariantCulture);
 
-    public decimal EarnedAmount => IsBillable ? Math.Round((decimal)Duration.TotalHours * HourlyRate, 2) : 0.00m;
+    public decimal EarnedAmount
+    {
+        get
+        {
+            if (!IsBillable || HourlyRate <= 0m) return 0.00m;
+            long end = EndTimestampUnix ?? DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            return BillingCalculator.CalculateExactAmount(StartTimestampUnix, end, HourlyRate, RoundingRule.Exact, 15);
+        }
+    }
 }
 
 public record DailyGroupedTimeEntries(
@@ -121,7 +137,8 @@ public record ProjectBreakdownReportItem(
     TimeSpan TotalDuration,
     string FormattedDuration,
     decimal TotalAmount,
-    double Percentage
+    double Percentage,
+    Guid? ProjectId = null
 );
 
 public record HeatmapDaySlot(

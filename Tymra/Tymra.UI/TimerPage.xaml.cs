@@ -30,10 +30,53 @@ namespace Tymra.UI
             set { _formattedRemainingTime = value; OnPropertyChanged(nameof(FormattedRemainingTime)); }
         }
 
-        public int Days { get; set; } = 0;
-        public int Hours { get; set; } = 0;
-        public int Minutes { get; set; } = 5;
-        public int Seconds { get; set; } = 0;
+        private int _days = 0;
+        public int Days
+        {
+            get => _days;
+            set
+            {
+                _days = Math.Clamp(value, 0, 999);
+                OnPropertyChanged(nameof(Days));
+                OnPropertyChanged(nameof(DaysDisplay));
+            }
+        }
+
+        private int _hours = 0;
+        public int Hours
+        {
+            get => _hours;
+            set
+            {
+                _hours = Math.Clamp(value, 0, 23);
+                OnPropertyChanged(nameof(Hours));
+                OnPropertyChanged(nameof(HoursDisplay));
+            }
+        }
+
+        private int _minutes = 5;
+        public int Minutes
+        {
+            get => _minutes;
+            set
+            {
+                _minutes = Math.Clamp(value, 0, 59);
+                OnPropertyChanged(nameof(Minutes));
+                OnPropertyChanged(nameof(MinutesDisplay));
+            }
+        }
+
+        private int _seconds = 0;
+        public int Seconds
+        {
+            get => _seconds;
+            set
+            {
+                _seconds = Math.Clamp(value, 0, 59);
+                OnPropertyChanged(nameof(Seconds));
+                OnPropertyChanged(nameof(SecondsDisplay));
+            }
+        }
 
         public string DaysDisplay => $"{Days}";
         public string HoursDisplay => $"{Hours:D2}";
@@ -42,11 +85,32 @@ namespace Tymra.UI
 
         public void NotifyDigitChanges()
         {
+            OnPropertyChanged(nameof(Days));
+            OnPropertyChanged(nameof(Hours));
+            OnPropertyChanged(nameof(Minutes));
+            OnPropertyChanged(nameof(Seconds));
             OnPropertyChanged(nameof(DaysDisplay));
             OnPropertyChanged(nameof(HoursDisplay));
             OnPropertyChanged(nameof(MinutesDisplay));
             OnPropertyChanged(nameof(SecondsDisplay));
         }
+
+        private string _validationHintText = "";
+        public string ValidationHintText
+        {
+            get => _validationHintText;
+            set
+            {
+                _validationHintText = value;
+                OnPropertyChanged(nameof(ValidationHintText));
+                OnPropertyChanged(nameof(ValidationHintVisibility));
+            }
+        }
+
+        public Visibility ValidationHintVisibility =>
+            (!string.IsNullOrEmpty(ValidationHintText) && StepperVisibility == Visibility.Visible)
+                ? Visibility.Visible
+                : Visibility.Collapsed;
 
         private double _progressPercentage = 0.0;
         public double ProgressPercentage
@@ -56,7 +120,7 @@ namespace Tymra.UI
             {
                 _progressPercentage = value;
                 OnPropertyChanged(nameof(ProgressPercentage));
-                OnPropertyChanged(nameof(ProgressRingVisibility));
+                UpdateVisibilities();
             }
         }
 
@@ -108,6 +172,7 @@ namespace Tymra.UI
             OnPropertyChanged(nameof(StepperVisibility));
             OnPropertyChanged(nameof(DismissButtonVisibility));
             OnPropertyChanged(nameof(ProgressRingVisibility));
+            OnPropertyChanged(nameof(ValidationHintVisibility));
         }
 
         public Visibility RingingDisplayVisibility => IsExpired ? Visibility.Visible : Visibility.Collapsed;
@@ -199,9 +264,30 @@ namespace Tymra.UI
                 DispatcherQueue.TryEnqueue(() =>
                 {
                     var vm = FindVm(id);
-                    if (vm != null) vm.IsExpired = false;
+                    var updated = MainWindow.Current?.CountdownEngine.GetTimer(id);
+                    if (vm != null && updated != null)
+                    {
+                        SyncVmImmediate(vm, updated);
+                    }
+                    else if (vm != null)
+                    {
+                        vm.IsExpired = false;
+                        vm.IsRunning = false;
+                        vm.ProgressPercentage = 0;
+                        vm.PlayPauseGlyph = "\uE768";
+                    }
                 });
             }
+        }
+
+        private static void SyncVmImmediate(TimerCardViewModel vm, CountdownTimerItem updated)
+        {
+            vm.IsExpired = updated.IsExpired;
+            vm.IsRunning = updated.IsRunning;
+            vm.ProgressPercentage = updated.ProgressPercentage;
+            vm.PlayPauseGlyph = updated.IsRunning ? "\uE769" : "\uE768";
+            vm.ValidationHintText = "";
+            UpdateVmTimeAndStatus(vm, updated);
         }
 
         protected override void OnNavigatedTo(NavigationEventArgs e)
@@ -248,7 +334,11 @@ namespace Tymra.UI
             var settings = MainWindow.Current?.SettingsRepository;
             string isInitialized = settings?.GetSetting("Timers_Initialized", "false") ?? "false";
 
-            if (timers.Count == 0 && isInitialized == "false")
+            if (timers.Count > 0 && isInitialized == "false")
+            {
+                settings?.SetSetting("Timers_Initialized", "true");
+            }
+            else if (timers.Count == 0 && isInitialized == "false")
             {
                 Guid id = engine.CreateTimer("Timer 1", TimeSpan.FromMinutes(5));
                 PersistTimerToDb(id);
@@ -317,6 +407,11 @@ namespace Tymra.UI
                 {
                     if (DateTime.UtcNow < vm.StatusHintUntilUtc && !item.IsRunning && !item.IsExpired) continue;
 
+                    if (!string.IsNullOrEmpty(vm.ValidationHintText))
+                    {
+                        vm.ValidationHintText = "";
+                    }
+
                     bool stateChanged = vm.IsRunning != item.IsRunning || vm.IsExpired != item.IsExpired || Math.Abs(vm.ProgressPercentage - item.ProgressPercentage) > 0.001;
                     if (!stateChanged && !item.IsRunning && !item.IsExpired) continue;
 
@@ -374,6 +469,11 @@ namespace Tymra.UI
         {
             vm.NotifyDigitChanges();
             TimeSpan duration = TimeSpan.FromDays(vm.Days) + TimeSpan.FromHours(vm.Hours) + TimeSpan.FromMinutes(vm.Minutes) + TimeSpan.FromSeconds(vm.Seconds);
+            if (duration > TimeSpan.FromDays(999)) duration = TimeSpan.FromDays(999);
+            if (duration > TimeSpan.Zero)
+            {
+                vm.ValidationHintText = "";
+            }
 
             var engine = MainWindow.Current?.CountdownEngine;
             engine?.SetDuration(vm.Id, duration);
@@ -396,7 +496,7 @@ namespace Tymra.UI
             if (sender is FrameworkElement fe && fe.Tag is Guid id)
             {
                 var vm = FindVm(id);
-                if (vm == null || vm.IsRunning || vm.IsExpired) return;
+                if (vm == null || vm.IsRunning || vm.IsExpired || vm.ProgressPercentage > 0) return;
 
                 TimeSpan current = TimeSpan.FromDays(vm.Days) + TimeSpan.FromHours(vm.Hours) + TimeSpan.FromMinutes(vm.Minutes) + TimeSpan.FromSeconds(vm.Seconds);
                 TimeSpan delta = TimeSpan.FromDays(dD) + TimeSpan.FromHours(dH) + TimeSpan.FromMinutes(dM) + TimeSpan.FromSeconds(dS);
@@ -443,6 +543,7 @@ namespace Tymra.UI
         {
             if (sender is Button btn && btn.Tag is Guid id && FindVm(id) is TimerCardViewModel vm)
             {
+                if (vm.IsRunning || vm.IsExpired || vm.ProgressPercentage > 0) { CloseParentFlyout(btn); return; }
                 vm.Days = Math.Clamp(vm.Days, 0, 999);
                 CommitDuration(vm);
                 CloseParentFlyout(btn);
@@ -453,6 +554,7 @@ namespace Tymra.UI
         {
             if (sender is Button btn && btn.Tag is Guid id && FindVm(id) is TimerCardViewModel vm)
             {
+                if (vm.IsRunning || vm.IsExpired || vm.ProgressPercentage > 0) { CloseParentFlyout(btn); return; }
                 vm.Hours = Math.Clamp(vm.Hours, 0, 23);
                 CommitDuration(vm);
                 CloseParentFlyout(btn);
@@ -463,6 +565,7 @@ namespace Tymra.UI
         {
             if (sender is Button btn && btn.Tag is Guid id && FindVm(id) is TimerCardViewModel vm)
             {
+                if (vm.IsRunning || vm.IsExpired || vm.ProgressPercentage > 0) { CloseParentFlyout(btn); return; }
                 vm.Minutes = Math.Clamp(vm.Minutes, 0, 59);
                 CommitDuration(vm);
                 CloseParentFlyout(btn);
@@ -473,6 +576,7 @@ namespace Tymra.UI
         {
             if (sender is Button btn && btn.Tag is Guid id && FindVm(id) is TimerCardViewModel vm)
             {
+                if (vm.IsRunning || vm.IsExpired || vm.ProgressPercentage > 0) { CloseParentFlyout(btn); return; }
                 vm.Seconds = Math.Clamp(vm.Seconds, 0, 59);
                 CommitDuration(vm);
                 CloseParentFlyout(btn);
@@ -483,10 +587,17 @@ namespace Tymra.UI
         {
             if (e.Key == Windows.System.VirtualKey.Enter && sender is TextBox tb && tb.DataContext is TimerCardViewModel vm)
             {
+                if (vm.IsRunning || vm.IsExpired || vm.ProgressPercentage > 0)
+                {
+                    CloseParentFlyout(tb);
+                    return;
+                }
+
+                string? field = tb.Tag?.ToString();
                 // Read tb.Text directly because TwoWay binding hasn't committed yet on KeyDown.
                 if (int.TryParse(tb.Text?.Trim(), out int parsed))
                 {
-                    switch (tb.Tag?.ToString())
+                    switch (field)
                     {
                         case "Days": vm.Days = Math.Clamp(parsed, 0, 999); break;
                         case "Hours": vm.Hours = Math.Clamp(parsed, 0, 23); break;
@@ -494,6 +605,17 @@ namespace Tymra.UI
                         case "Seconds": vm.Seconds = Math.Clamp(parsed, 0, 59); break;
                     }
                 }
+
+                // Write clamped value back BEFORE closing flyout so LostFocus never pushes unclamped text back.
+                tb.Text = field switch
+                {
+                    "Days" => vm.Days.ToString(),
+                    "Hours" => vm.Hours.ToString(),
+                    "Minutes" => vm.Minutes.ToString(),
+                    "Seconds" => vm.Seconds.ToString(),
+                    _ => tb.Text
+                };
+
                 CommitDuration(vm);
                 CloseParentFlyout(tb);
             }
@@ -521,7 +643,7 @@ namespace Tymra.UI
         {
             if (sender is Button btn && btn.Tag is Guid id && FindVm(id) is TimerCardViewModel vm)
             {
-                if (vm.IsRunning || vm.IsExpired) return;
+                if (vm.IsRunning || vm.IsExpired || vm.ProgressPercentage > 0) return;
                 vm.Days = 0; vm.Hours = 0; vm.Minutes = 0; vm.Seconds = 0;
                 CommitDuration(vm);
             }
@@ -559,15 +681,20 @@ namespace Tymra.UI
             PersistTimerToDb(id);
 
             var availableSounds = SoundManager.GetAvailableSounds();
+            var createdItem = engine?.GetTimer(id);
             var newVm = new TimerCardViewModel
             {
                 Id = id,
-                Title = $"Timer {count}",
+                Title = createdItem?.Title ?? $"Timer {count}",
                 Minutes = 5,
                 Seconds = 0,
                 AvailableSounds = availableSounds
             };
             newVm.NotifyDigitChanges();
+            if (createdItem != null)
+            {
+                UpdateVmTimeAndStatus(newVm, createdItem);
+            }
             _cardViewModels.Add(newVm);
 
             DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
@@ -582,17 +709,29 @@ namespace Tymra.UI
             {
                 var engine = MainWindow.Current?.CountdownEngine;
                 var item = engine?.GetTimer(id);
+                var vm = FindVm(id);
                 if (engine == null || item == null) return;
+
+                if (item.IsExpired)
+                {
+                    StickyAlarmService.RestartTimer(id);
+                    var restarted = engine.GetTimer(id);
+                    if (vm != null && restarted != null)
+                    {
+                        SyncVmImmediate(vm, restarted);
+                    }
+                    return;
+                }
 
                 if (!item.IsRunning)
                 {
-                    if (item.RemainingDuration <= TimeSpan.Zero && !item.IsExpired)
+                    if (item.RemainingDuration <= TimeSpan.Zero)
                     {
-                        var zeroVm = FindVm(id);
-                        if (zeroVm != null)
+                        if (vm != null)
                         {
-                            zeroVm.StatusLabel = "Set > 0s";
-                            zeroVm.StatusHintUntilUtc = DateTime.UtcNow.AddSeconds(2);
+                            vm.StatusLabel = "Set > 0s";
+                            vm.ValidationHintText = "Set > 0s";
+                            vm.StatusHintUntilUtc = DateTime.UtcNow.AddSeconds(2);
                         }
                         return;
                     }
@@ -604,6 +743,11 @@ namespace Tymra.UI
                 }
 
                 PersistTimerToDb(id);
+                var updated = engine.GetTimer(id);
+                if (vm != null && updated != null)
+                {
+                    SyncVmImmediate(vm, updated);
+                }
             }
         }
 
@@ -629,11 +773,7 @@ namespace Tymra.UI
                 var vm = FindVm(id);
                 if (vm != null && updated != null)
                 {
-                    vm.IsExpired = false;
-                    vm.IsRunning = false;
-                    vm.ProgressPercentage = updated.ProgressPercentage;
-                    vm.PlayPauseGlyph = "\uE768";
-                    UpdateVmTimeAndStatus(vm, updated);
+                    SyncVmImmediate(vm, updated);
                 }
             }
         }
@@ -643,8 +783,19 @@ namespace Tymra.UI
             if (sender is Button btn && btn.Tag is Guid id)
             {
                 StickyAlarmService.DismissItem(id, "timer");
+                var updated = MainWindow.Current?.CountdownEngine.GetTimer(id);
                 var vm = FindVm(id);
-                if (vm != null) vm.IsExpired = false;
+                if (vm != null && updated != null)
+                {
+                    SyncVmImmediate(vm, updated);
+                }
+                else if (vm != null)
+                {
+                    vm.IsExpired = false;
+                    vm.IsRunning = false;
+                    vm.ProgressPercentage = 0;
+                    vm.PlayPauseGlyph = "\uE768";
+                }
             }
         }
 

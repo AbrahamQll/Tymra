@@ -1,4 +1,5 @@
 ﻿using System;
+using System.IO;
 using System.Net;
 using System.Net.Sockets;
 using System.Threading;
@@ -14,66 +15,104 @@ public record NtpResult(
 
 public class NtpClient
 {
-    private static readonly DateTime NtpEpoch = new DateTime(1900, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+    private static readonly DateTime NtpEpoch = new(1900, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+    private static readonly DateTime NtpEra1Epoch = NtpEpoch.AddSeconds(0x1_0000_0000L); // 2036-02-07T06:28:16Z
 
     public async Task<NtpResult> GetNetworkTimeAsync(string server = "time.google.com", int port = 123, int timeoutMs = 3000, CancellationToken cancellationToken = default)
     {
+        ArgumentException.ThrowIfNullOrWhiteSpace(server);
+        if (port is < 1 or > 65535)
+        {
+            throw new ArgumentOutOfRangeException(nameof(port), port, "Port must be between 1 and 65535.");
+        }
+
+        int effectiveTimeoutMs = Math.Max(1, timeoutMs);
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeoutCts.CancelAfter(effectiveTimeoutMs);
+        CancellationToken linkedToken = timeoutCts.Token;
+
         var ntpData = new byte[48];
         ntpData[0] = 0x23; // LI = 0, Version = 4, Mode = 3 (Client)
 
-        using var udpClient = new UdpClient();
-        udpClient.Client.SendTimeout = timeoutMs;
-        udpClient.Client.ReceiveTimeout = timeoutMs;
+        IPAddress[] addresses;
+        try
+        {
+            addresses = await Dns.GetHostAddressesAsync(server.Trim(), linkedToken);
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            throw new TimeoutException($"DNS resolution for NTP server '{server}' timed out after {effectiveTimeoutMs}ms.");
+        }
 
-        var addresses = await Dns.GetHostAddressesAsync(server, cancellationToken);
         if (addresses.Length == 0)
         {
             throw new InvalidOperationException($"Could not resolve NTP host: {server}");
         }
 
-        var targetIp = addresses[0];
+        IPAddress targetIp = SelectTargetAddress(addresses);
         var endPoint = new IPEndPoint(targetIp, port);
+
+        using var udpClient = new UdpClient(targetIp.AddressFamily);
 
         DateTime t1 = DateTime.UtcNow;
         SetNtpTimestamp(ntpData, 40, t1); // Client Transmit Timestamp
 
-        await udpClient.SendAsync(ntpData, ntpData.Length, endPoint);
-
-        Task<UdpReceiveResult> receiveTask = udpClient.ReceiveAsync(cancellationToken).AsTask();
-        if (await Task.WhenAny(receiveTask, Task.Delay(timeoutMs, cancellationToken)) != receiveTask)
+        UdpReceiveResult result;
+        try
         {
-            _ = receiveTask.ContinueWith(static t => _ = t.Exception, TaskContinuationOptions.OnlyOnFaulted);
-            throw new TimeoutException($"NTP server '{server}' did not respond within {timeoutMs}ms.");
+            await udpClient.SendAsync(ntpData, endPoint, linkedToken);
+            result = await udpClient.ReceiveAsync(linkedToken);
         }
-        var result = await receiveTask;
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            throw new TimeoutException($"NTP server '{server}' did not respond within {effectiveTimeoutMs}ms.");
+        }
 
         DateTime t4 = DateTime.UtcNow;
 
-        if (!IpAddressesMatch(result.RemoteEndPoint.Address, targetIp))
+        if (!IpAddressesMatch(result.RemoteEndPoint.Address, targetIp) || result.RemoteEndPoint.Port != port)
         {
-            throw new InvalidDataException($"Unexpected NTP response source '{result.RemoteEndPoint.Address}' (expected '{targetIp}').");
+            throw new InvalidDataException(
+                $"Unexpected NTP response endpoint '{result.RemoteEndPoint}' (expected '{targetIp}:{port}').");
         }
 
         byte[] response = result.Buffer;
         ValidateNtpResponse(response, server);
 
+        if (!OriginTimestampMatches(ntpData, response))
+        {
+            throw new InvalidDataException($"NTP response from '{server}' failed RFC 5905 Origin Timestamp verification.");
+        }
+
         DateTime t2 = ParseNtpTimestamp(response, 32); // Server Receive Timestamp
         DateTime t3 = ParseNtpTimestamp(response, 40); // Server Transmit Timestamp
 
-        double t1Ms = (t1 - NtpEpoch).TotalMilliseconds;
-        double t2Ms = (t2 - NtpEpoch).TotalMilliseconds;
-        double t3Ms = (t3 - NtpEpoch).TotalMilliseconds;
-        double t4Ms = (t4 - NtpEpoch).TotalMilliseconds;
-
-        double offsetMs = ((t2Ms - t1Ms) + (t3Ms - t4Ms)) / 2.0;
-        double delayMs = Math.Max(0.0, (t4Ms - t1Ms) - (t3Ms - t2Ms));
+        double offsetMs = ((t2 - t1).TotalMilliseconds + (t3 - t4).TotalMilliseconds) / 2.0;
+        double delayMs = Math.Max(0.0, (t4 - t1).TotalMilliseconds - (t3 - t2).TotalMilliseconds);
 
         return new NtpResult(offsetMs, delayMs, t3);
+    }
+
+    internal static IPAddress SelectTargetAddress(IPAddress[] addresses)
+    {
+        return Array.Find(addresses, static a => a.AddressFamily == AddressFamily.InterNetwork)
+            ?? Array.Find(addresses, static a => a.AddressFamily == AddressFamily.InterNetworkV6)
+            ?? addresses[0];
     }
 
     internal static bool IpAddressesMatch(IPAddress actual, IPAddress expected)
     {
         return actual.Equals(expected) || actual.MapToIPv6().Equals(expected.MapToIPv6());
+    }
+
+    internal static bool OriginTimestampMatches(byte[] request, byte[] response)
+    {
+        if (request.Length < 48 || response.Length < 48) return false;
+        for (int i = 0; i < 8; i++)
+        {
+            if (response[24 + i] != request[40 + i]) return false;
+        }
+        return true;
     }
 
     internal static void ValidateNtpResponse(byte[] response, string server)
@@ -103,39 +142,48 @@ public class NtpClient
 
     internal static void SetNtpTimestamp(byte[] buffer, int offset, DateTime target)
     {
-        double rawMs = (target - NtpEpoch).TotalMilliseconds;
-        ulong totalMilliseconds = rawMs <= 0 ? 0UL : (ulong)rawMs;
-        ulong seconds = totalMilliseconds / 1000;
-        ulong fraction = ((totalMilliseconds % 1000) * 0x100000000L) / 1000;
+        DateTime utc = target.Kind == DateTimeKind.Local ? target.ToUniversalTime() : target;
+        long elapsedTicks = utc.Ticks - NtpEpoch.Ticks;
+        if (elapsedTicks < 0) elapsedTicks = 0;
 
-        for (int i = 3; i >= 0; i--)
-        {
-            buffer[offset + i] = (byte)(seconds & 0xFF);
-            seconds >>= 8;
-        }
+        ulong totalSeconds = (ulong)(elapsedTicks / TimeSpan.TicksPerSecond);
+        uint ntpSeconds = (uint)(totalSeconds & 0xFFFFFFFFUL);
+        long subSecondTicks = elapsedTicks % TimeSpan.TicksPerSecond;
 
-        for (int i = 7; i >= 4; i--)
-        {
-            buffer[offset + i] = (byte)(fraction & 0xFF);
-            fraction >>= 8;
-        }
+        double rawFraction = Math.Round(subSecondTicks * (4294967296.0 / TimeSpan.TicksPerSecond));
+        uint fraction = (uint)Math.Clamp(rawFraction, 0.0, uint.MaxValue);
+
+        buffer[offset] = (byte)(ntpSeconds >> 24);
+        buffer[offset + 1] = (byte)(ntpSeconds >> 16);
+        buffer[offset + 2] = (byte)(ntpSeconds >> 8);
+        buffer[offset + 3] = (byte)ntpSeconds;
+
+        buffer[offset + 4] = (byte)(fraction >> 24);
+        buffer[offset + 5] = (byte)(fraction >> 16);
+        buffer[offset + 6] = (byte)(fraction >> 8);
+        buffer[offset + 7] = (byte)fraction;
     }
 
     internal static DateTime ParseNtpTimestamp(byte[] buffer, int offset)
     {
-        ulong seconds = 0;
-        for (int i = 0; i < 4; i++)
+        uint seconds = ((uint)buffer[offset] << 24)
+            | ((uint)buffer[offset + 1] << 16)
+            | ((uint)buffer[offset + 2] << 8)
+            | buffer[offset + 3];
+
+        uint fraction = ((uint)buffer[offset + 4] << 24)
+            | ((uint)buffer[offset + 5] << 16)
+            | ((uint)buffer[offset + 6] << 8)
+            | buffer[offset + 7];
+
+        if (seconds == 0 && fraction == 0)
         {
-            seconds = (seconds << 8) | buffer[offset + i];
+            return NtpEpoch;
         }
 
-        ulong fraction = 0;
-        for (int i = 4; i < 8; i++)
-        {
-            fraction = (fraction << 8) | buffer[offset + i];
-        }
-
-        ulong ms = (seconds * 1000) + ((fraction * 1000) / 0x100000000L);
-        return NtpEpoch.AddMilliseconds(ms);
+        // RFC 4330 / RFC 5905 Era handling: MSB=1 -> Era 0 (1968..2036), MSB=0 -> Era 1 (2036..2104)
+        DateTime baseEpoch = (seconds & 0x8000_0000U) != 0 ? NtpEpoch : NtpEra1Epoch;
+        long fractionalTicks = (long)Math.Round(fraction * ((double)TimeSpan.TicksPerSecond / 4294967296.0));
+        return baseEpoch.AddTicks(((long)seconds * TimeSpan.TicksPerSecond) + fractionalTicks);
     }
-}
+}

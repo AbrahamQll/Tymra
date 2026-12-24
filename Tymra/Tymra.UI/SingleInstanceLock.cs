@@ -7,8 +7,9 @@ namespace Tymra.UI;
 
 public static class SingleInstanceLock
 {
-    private const string MutexName = "Global\\Tymra_SingleInstance_Mutex";
+    private const string MutexName = "Local\\Tymra_SingleInstance_Mutex";
     private static Mutex? _mutex;
+    private static bool _ownsMutex;
 
     [DllImport("user32.dll")]
     private static extern bool SetForegroundWindow(IntPtr hWnd);
@@ -23,12 +24,15 @@ public static class SingleInstanceLock
 
     public static bool TryAcquire()
     {
-        _mutex = new Mutex(true, MutexName, out bool createdNew);
+        var mutex = new Mutex(true, MutexName, out bool createdNew);
         if (!createdNew)
         {
+            mutex.Dispose();
             BringExistingInstanceToForeground();
             return false;
         }
+        _mutex = mutex;
+        _ownsMutex = true;
         return true;
     }
 
@@ -36,46 +40,89 @@ public static class SingleInstanceLock
     {
         try
         {
-            // If called from inside the running main instance, directly restore its own window
-            if (MainWindow.Current != null)
+            // If called from inside the running main instance, marshal onto its UI thread
+            var mainWin = MainWindow.Current;
+            if (mainWin != null)
             {
-                IntPtr mainHwnd = WinRT.Interop.WindowNative.GetWindowHandle(MainWindow.Current);
-                if (mainHwnd != IntPtr.Zero)
+                var dq = mainWin.DispatcherQueue;
+                if (dq != null && !dq.HasThreadAccess)
                 {
-                    if (IsIconic(mainHwnd))
-                    {
-                        ShowWindow(mainHwnd, SW_RESTORE);
-                    }
-                    SetForegroundWindow(mainHwnd);
+                    dq.TryEnqueue(BringCurrentMainWindowToForeground);
                     return;
                 }
+
+                BringCurrentMainWindowToForeground();
+                return;
             }
 
-            var current = Process.GetCurrentProcess();
-            foreach (var process in Process.GetProcessesByName(current.ProcessName))
+            using var current = Process.GetCurrentProcess();
+            var processes = Process.GetProcessesByName(current.ProcessName);
+            try
             {
-                if (process.Id != current.Id && process.MainWindowHandle != IntPtr.Zero)
+                foreach (var process in processes)
                 {
-                    IntPtr handle = process.MainWindowHandle;
-                    if (IsIconic(handle))
+                    if (process.Id != current.Id && process.MainWindowHandle != IntPtr.Zero)
                     {
-                        ShowWindow(handle, SW_RESTORE);
+                        IntPtr handle = process.MainWindowHandle;
+                        if (IsIconic(handle))
+                        {
+                            ShowWindow(handle, SW_RESTORE);
+                        }
+                        SetForegroundWindow(handle);
+                        break;
                     }
-                    SetForegroundWindow(handle);
-                    break;
+                }
+            }
+            finally
+            {
+                foreach (var process in processes)
+                {
+                    try { process.Dispose(); } catch { }
                 }
             }
         }
-        catch
+        catch (Exception ex)
         {
-            // Fallback
+            AppLogger.LogWarning("FOREGROUND", $"BringExistingInstanceToForeground failed: {ex.Message}");
+        }
+    }
+
+    private static void BringCurrentMainWindowToForeground()
+    {
+        try
+        {
+            var mainWin = MainWindow.Current;
+            if (mainWin == null) return;
+
+            IntPtr mainHwnd = WinRT.Interop.WindowNative.GetWindowHandle(mainWin);
+            if (mainHwnd != IntPtr.Zero)
+            {
+                if (IsIconic(mainHwnd))
+                {
+                    ShowWindow(mainHwnd, SW_RESTORE);
+                }
+                SetForegroundWindow(mainHwnd);
+            }
+        }
+        catch (Exception ex)
+        {
+            AppLogger.LogWarning("FOREGROUND", $"BringCurrentMainWindowToForeground failed: {ex.Message}");
         }
     }
 
     public static void Release()
     {
-        _mutex?.ReleaseMutex();
-        _mutex?.Dispose();
+        var mutex = _mutex;
+        bool owns = _ownsMutex;
         _mutex = null;
+        _ownsMutex = false;
+        if (mutex != null)
+        {
+            if (owns)
+            {
+                try { mutex.ReleaseMutex(); } catch { }
+            }
+            mutex.Dispose();
+        }
     }
 }

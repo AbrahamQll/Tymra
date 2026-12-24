@@ -7,6 +7,7 @@ using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Threading.Tasks;
 using Tymra.Core;
@@ -77,7 +78,9 @@ namespace Tymra.UI
         private readonly ObservableCollection<DeviceInformation> _audioDevices = new();
         private readonly MicManager _micManager = new();
         private bool _isLoadingDevices;
-        private bool _isRestoringMicSettings;
+        private bool _isRestoringMicSettings = true;
+        private bool _isPageActive;
+        private bool _isDialogOpen;
 
         public StopwatchPage()
         {
@@ -113,21 +116,21 @@ namespace Tymra.UI
             };
 
             RestoreMicSettings();
-            _ = LoadMicrophonesAsync();
         }
 
         private void RestoreMicSettings()
         {
-            var settings = MainWindow.Current?.SettingsRepository;
-            if (settings == null) return;
-
             _isRestoringMicSettings = true;
             try
             {
-                MuteToggle.IsOn = settings.GetIntSetting("Stopwatch_MicMuted", 0) == 1;
-                GainSlider.Value = Math.Clamp(settings.GetIntSetting("Stopwatch_MicGain", 100), 0, 200);
-                ClapThresholdSlider.Value = Math.Clamp(settings.GetIntSetting("Stopwatch_ClapThreshold", 30), 10, 90);
-                DetectionToggle.IsOn = settings.GetIntSetting("Stopwatch_MicDetectionEnabled", 1) == 1;
+                var settings = MainWindow.Current?.SettingsRepository;
+                if (settings != null)
+                {
+                    MuteToggle.IsOn = settings.GetIntSetting("Stopwatch_MicMuted", 0) == 1;
+                    GainSlider.Value = Math.Clamp(settings.GetIntSetting("Stopwatch_MicGain", 100), 0, 200);
+                    ClapThresholdSlider.Value = Math.Clamp(settings.GetIntSetting("Stopwatch_ClapThreshold", 30), 10, 90);
+                    DetectionToggle.IsOn = settings.GetIntSetting("Stopwatch_MicDetectionEnabled", 1) == 1;
+                }
 
                 _micManager.SetMute(MuteToggle.IsOn);
                 _micManager.UpdateGain(GainSlider.Value);
@@ -144,11 +147,13 @@ namespace Tymra.UI
 
         private async Task LoadMicrophonesAsync()
         {
+            if (_isLoadingDevices) return;
             _isLoadingDevices = true;
             try
             {
-                _audioDevices.Clear();
                 var devices = await MicManager.GetAudioDevicesAsync();
+
+                _audioDevices.Clear();
                 foreach (var dev in devices)
                 {
                     _audioDevices.Add(dev);
@@ -157,9 +162,15 @@ namespace Tymra.UI
                 if (_audioDevices.Count > 0)
                 {
                     DeviceComboBox.SelectedIndex = 0;
+                    if (!_isPageActive) return;
+
                     if (DetectionToggle.IsOn && DeviceComboBox.SelectedItem is DeviceInformation first)
                     {
                         await _micManager.InitializeAudioGraphAsync(first);
+                        if (!_isPageActive)
+                        {
+                            _micManager.StopAudioGraph();
+                        }
                     }
                 }
                 else
@@ -180,46 +191,68 @@ namespace Tymra.UI
 
         private async void DeviceComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
-            if (_isLoadingDevices) return;
-            if (DetectionToggle.IsOn && DeviceComboBox.SelectedItem is DeviceInformation selected)
+            if (_isLoadingDevices || _isRestoringMicSettings || !_isPageActive) return;
+            try
             {
-                await _micManager.InitializeAudioGraphAsync(selected);
+                if (DetectionToggle.IsOn && DeviceComboBox.SelectedItem is DeviceInformation selected)
+                {
+                    await _micManager.InitializeAudioGraphAsync(selected);
+                    if (!_isPageActive)
+                    {
+                        _micManager.StopAudioGraph();
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                AppLogger.LogError("STOPWATCH_MIC", $"Failed to switch microphone: {ex.Message}");
+                StatusText.Text = $"Microphone error: {ex.Message}";
             }
         }
 
         private async void RefreshDevices_Click(object sender, RoutedEventArgs e)
         {
-            await LoadMicrophonesAsync();
+            try
+            {
+                await LoadMicrophonesAsync();
+            }
+            catch (Exception ex)
+            {
+                AppLogger.LogError("STOPWATCH_MIC", $"Failed to refresh microphones: {ex.Message}");
+            }
         }
 
         private void MuteToggle_Toggled(object sender, RoutedEventArgs e)
         {
+            if (_isRestoringMicSettings) return;
             _micManager.SetMute(MuteToggle.IsOn);
-            if (!_isRestoringMicSettings)
-                MainWindow.Current?.SettingsRepository.SetIntSetting("Stopwatch_MicMuted", MuteToggle.IsOn ? 1 : 0);
+            MainWindow.Current?.SettingsRepository.SetIntSetting("Stopwatch_MicMuted", MuteToggle.IsOn ? 1 : 0);
         }
 
         private void GainSlider_ValueChanged(object sender, RangeBaseValueChangedEventArgs e)
         {
             if (GainLabel != null) GainLabel.Text = $"{(int)e.NewValue}%";
+            if (_isRestoringMicSettings) return;
             _micManager.UpdateGain(e.NewValue);
-            if (!_isRestoringMicSettings)
-                MainWindow.Current?.SettingsRepository.SetIntSetting("Stopwatch_MicGain", (int)e.NewValue);
+            MainWindow.Current?.SettingsRepository.SetIntSetting("Stopwatch_MicGain", (int)e.NewValue);
         }
 
         private void ClapThresholdSlider_ValueChanged(object sender, RangeBaseValueChangedEventArgs e)
         {
-            _micManager.ClapThreshold = e.NewValue / 100.0;
             if (ClapThresholdLabel != null) ClapThresholdLabel.Text = $"{(int)e.NewValue}%";
-            if (!_isRestoringMicSettings)
-                MainWindow.Current?.SettingsRepository.SetIntSetting("Stopwatch_ClapThreshold", (int)e.NewValue);
+            if (_isRestoringMicSettings) return;
+            _micManager.ClapThreshold = e.NewValue / 100.0;
+            MainWindow.Current?.SettingsRepository.SetIntSetting("Stopwatch_ClapThreshold", (int)e.NewValue);
         }
 
         private void DetectionToggle_Toggled(object sender, RoutedEventArgs e)
         {
+            if (_isRestoringMicSettings) return;
+
             _micManager.IsDetectionEnabled = DetectionToggle.IsOn;
-            if (!_isRestoringMicSettings)
-                MainWindow.Current?.SettingsRepository.SetIntSetting("Stopwatch_MicDetectionEnabled", DetectionToggle.IsOn ? 1 : 0);
+            MainWindow.Current?.SettingsRepository.SetIntSetting("Stopwatch_MicDetectionEnabled", DetectionToggle.IsOn ? 1 : 0);
+
+            if (!_isPageActive) return;
 
             if (DetectionToggle.IsOn)
             {
@@ -330,6 +363,7 @@ namespace Tymra.UI
 
         public void Cleanup()
         {
+            _isPageActive = false;
             _renderTimer.Stop();
             _micManager.Dispose();
         }
@@ -337,12 +371,17 @@ namespace Tymra.UI
         protected override void OnNavigatedTo(NavigationEventArgs e)
         {
             base.OnNavigatedTo(e);
+            _isPageActive = true;
             RestoreAndSyncSessionsFromDb();
             _renderTimer.Start();
 
             // Restore detection enabled flag and restart audio/speech monitoring only while on this page
             _micManager.IsDetectionEnabled = DetectionToggle.IsOn;
-            if (!_isLoadingDevices && DetectionToggle.IsOn && DeviceComboBox.SelectedItem is DeviceInformation selected)
+            if (_audioDevices.Count == 0)
+            {
+                _ = LoadMicrophonesAsync();
+            }
+            else if (!_isLoadingDevices && DetectionToggle.IsOn && DeviceComboBox.SelectedItem is DeviceInformation selected)
             {
                 _ = _micManager.InitializeAudioGraphAsync(selected);
             }
@@ -355,6 +394,7 @@ namespace Tymra.UI
         protected override void OnNavigatedFrom(NavigationEventArgs e)
         {
             base.OnNavigatedFrom(e);
+            _isPageActive = false;
             _renderTimer.Stop();
             _micManager.StopAudioGraph();
             _micManager.StopSpeechRecognizer();
@@ -375,7 +415,7 @@ namespace Tymra.UI
                 {
                     long deltaSec = p.IsRunning ? Math.Max(0, nowUnix - p.StartTimestampUnix) : 0;
                     TimeSpan restoredElapsed = TimeSpan.FromSeconds(Math.Max(0, p.AccumulatedSeconds) + deltaSec);
-                    manager.RestoreStopwatchSession(p.Id, p.Name, restoredElapsed, p.IsRunning, p.Laps);
+                    manager.RestoreStopwatchSession(p.Id, p.Name, restoredElapsed, p.IsRunning, p.Laps, p.Metadata);
                 }
             }
 
@@ -391,7 +431,11 @@ namespace Tymra.UI
             var settings = MainWindow.Current?.SettingsRepository;
             string isInitialized = settings?.GetSetting("Stopwatches_Initialized", "false") ?? "false";
 
-            if (sessions.Count == 0 && isInitialized == "false")
+            if (sessions.Count > 0 && isInitialized == "false")
+            {
+                settings?.SetSetting("Stopwatches_Initialized", "true");
+            }
+            else if (sessions.Count == 0 && isInitialized == "false")
             {
                 Guid defaultId = manager.CreateStopwatch("Main Stopwatch");
                 PersistSessionToDb(defaultId, "Main Stopwatch");
@@ -596,60 +640,88 @@ namespace Tymra.UI
             }
         }
 
+        private async Task ShowInfoDialogAsync(string title, string content)
+        {
+            if (_isDialogOpen || this.XamlRoot == null) return;
+            _isDialogOpen = true;
+            try
+            {
+                var dialog = new ContentDialog
+                {
+                    Title = title,
+                    Content = content,
+                    CloseButtonText = "OK",
+                    XamlRoot = this.XamlRoot
+                };
+                await dialog.ShowAsync();
+            }
+            catch (Exception ex)
+            {
+                AppLogger.LogError("STOPWATCH_DIALOG", $"Failed to display dialog '{title}': {ex.Message}");
+            }
+            finally
+            {
+                _isDialogOpen = false;
+            }
+        }
+
         private async void ExportCard_Click(object sender, RoutedEventArgs e)
         {
-            if (sender is Button btn && btn.Tag is Guid id)
+            try
             {
-                var manager = MainWindow.Current?.MultiStopwatchEngine;
-                if (manager == null || MainWindow.Current == null) return;
-
-                var session = manager.GetStopwatch(id);
-                if (session == null) return;
-                if (session.Laps.Count == 0)
+                if (sender is Button btn && btn.Tag is Guid id)
                 {
-                    var dialog = new ContentDialog
+                    var manager = MainWindow.Current?.MultiStopwatchEngine;
+                    if (manager == null || MainWindow.Current == null) return;
+
+                    var session = manager.GetStopwatch(id);
+                    if (session == null) return;
+                    if (session.Laps.Count == 0)
                     {
-                        Title = "No Laps to Export",
-                        Content = "Record at least one lap before exporting this stopwatch session.",
-                        CloseButtonText = "OK",
-                        XamlRoot = this.XamlRoot
-                    };
-                    await dialog.ShowAsync();
-                    return;
-                }
+                        await ShowInfoDialogAsync(
+                            "No Laps to Export",
+                            "Record at least one lap before exporting this stopwatch session.");
+                        return;
+                    }
 
-                var vm = FindVm(id);
-                string exportName = vm?.Name ?? session.Name;
-                var sessionToExport = session with { Name = exportName };
-                string safeFileBase = SanitizeFileName(exportName, "Stopwatch");
+                    var vm = FindVm(id);
+                    string exportName = vm?.Name ?? session.Name;
+                    var sessionToExport = session with { Name = exportName };
+                    string safeFileBase = SanitizeFileName(exportName, "Stopwatch");
 
-                var savePicker = new FileSavePicker();
-                IntPtr hwnd = WindowNative.GetWindowHandle(MainWindow.Current);
-                InitializeWithWindow.Initialize(savePicker, hwnd);
+                    var savePicker = new FileSavePicker();
+                    IntPtr hwnd = WindowNative.GetWindowHandle(MainWindow.Current);
+                    InitializeWithWindow.Initialize(savePicker, hwnd);
 
-                savePicker.SuggestedStartLocation = PickerLocationId.DocumentsLibrary;
-                savePicker.FileTypeChoices.Add("CSV Spreadsheet", new List<string> { ".csv" });
-                savePicker.FileTypeChoices.Add("HTML Visual Report", new List<string> { ".html" });
-                savePicker.FileTypeChoices.Add("JSON Document", new List<string> { ".json" });
-                savePicker.FileTypeChoices.Add("Garmin TCX Activity", new List<string> { ".tcx" });
+                    savePicker.SuggestedStartLocation = PickerLocationId.DocumentsLibrary;
+                    savePicker.FileTypeChoices.Add("CSV Spreadsheet", new List<string> { ".csv" });
+                    savePicker.FileTypeChoices.Add("HTML Visual Report", new List<string> { ".html" });
+                    savePicker.FileTypeChoices.Add("JSON Document", new List<string> { ".json" });
+                    savePicker.FileTypeChoices.Add("Garmin TCX Activity", new List<string> { ".tcx" });
 
-                savePicker.SuggestedFileName = $"{safeFileBase}_Laps_{DateTime.Now:yyyyMMdd}";
+                    savePicker.SuggestedFileName = $"{safeFileBase}_Laps_{DateTime.Now.ToString("yyyyMMdd", CultureInfo.InvariantCulture)}";
 
-                var file = await savePicker.PickSaveFileAsync();
-                if (file != null)
-                {
-                    string ext = Path.GetExtension(file.Path).ToLowerInvariant();
-                    string content = ext switch
+                    var file = await savePicker.PickSaveFileAsync();
+                    if (file != null)
                     {
-                        ".json" => StopwatchExporter.ExportToJson(sessionToExport),
-                        ".tcx" => StopwatchExporter.ExportToTcx(sessionToExport),
-                        ".html" => StopwatchExporter.ExportToHtmlReport(sessionToExport),
-                        _ => StopwatchExporter.ExportToCsv(sessionToExport)
-                    };
+                        string ext = Path.GetExtension(file.Path).ToLowerInvariant();
+                        string content = ext switch
+                        {
+                            ".json" => StopwatchExporter.ExportToJson(sessionToExport),
+                            ".tcx" => StopwatchExporter.ExportToTcx(sessionToExport),
+                            ".html" => StopwatchExporter.ExportToHtmlReport(sessionToExport),
+                            _ => StopwatchExporter.ExportToCsv(sessionToExport)
+                        };
 
-                    await File.WriteAllTextAsync(file.Path, content, System.Text.Encoding.UTF8);
-                    Debug.WriteLine($"[Export] File written to {file.Path}");
+                        await File.WriteAllTextAsync(file.Path, content, System.Text.Encoding.UTF8);
+                        Debug.WriteLine($"[Export] File written to {file.Path}");
+                    }
                 }
+            }
+            catch (Exception ex)
+            {
+                AppLogger.LogError("STOPWATCH_EXPORT", $"Failed to export stopwatch laps: {ex.Message}");
+                await ShowInfoDialogAsync("Export Failed", $"Could not save lap export file: {ex.Message}");
             }
         }
 

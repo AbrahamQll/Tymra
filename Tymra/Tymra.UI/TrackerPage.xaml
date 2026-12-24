@@ -92,7 +92,7 @@
                                             <!-- Billable & Tag Icons -->
                                             <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
                                                 <FontIcon Glyph="&#xE8C7;" FontSize="11" Foreground="#107C41" Visibility="{Binding BillableIconVisibility}" ToolTipService.ToolTip="Billable"/>
-                                                <FontIcon Glyph="&#xE8EC;" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Visibility="{Binding TagIconVisibility}"/>
+                                                <FontIcon Glyph="&#xE8EC;" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Visibility="{Binding TagIconVisibility}" ToolTipService.ToolTip="{Binding TagsTooltip}"/>
                                             </StackPanel>
 
                                             <!-- Time Range -->
@@ -103,7 +103,7 @@
 
                                             <!-- Action Buttons -->
                                             <StackPanel Grid.Column="5" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center" Margin="8,0,0,0">
-                                                <Button Tag="{Binding Id}" Click="ContinueEntry_Click" Style="{StaticResource AccentButtonStyle}" Width="30" Height="30" Padding="0" CornerRadius="15" ToolTipService.ToolTip="Continue this task">
+                                                <Button Tag="{Binding Id}" Click="ContinueEntry_Click" Visibility="{Binding ContinueButtonVisibility}" Style="{StaticResource AccentButtonStyle}" Width="30" Height="30" Padding="0" CornerRadius="15" ToolTipService.ToolTip="Continue this task">
                                                     <FontIcon Glyph="&#xE768;" FontSize="10"/>
                                                 </Button>
                                                 <Button Tag="{Binding Id}" Click="DeleteEntry_Click" Width="30" Height="30" Padding="0" CornerRadius="15" ToolTipService.ToolTip="Delete entry">

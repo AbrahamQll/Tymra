@@ -40,27 +40,38 @@ public static class SolarCalculator
 
     public static SolarPositionInfo Calculate(double latitude, double longitude, DateTime utcTime)
     {
-        int dayOfYear = utcTime.DayOfYear;
-        double hour = utcTime.Hour + (utcTime.Minute / 60.0) + (utcTime.Second / 3600.0) + (utcTime.Millisecond / 3600000.0);
-        int daysInYear = DateTime.IsLeapYear(utcTime.Year) ? 366 : 365;
+        if (!double.IsFinite(latitude) || !double.IsFinite(longitude))
+        {
+            return new SolarPositionInfo(
+                SolarElevationDegrees: 0.0,
+                SolarZenithDegrees: 90.0,
+                State: SolarState.Night,
+                StateDescription: "Invalid Coordinates",
+                Symbol: "🌙",
+                IsSunAboveHorizon: false,
+                SunriseUtc: null,
+                SunsetUtc: null,
+                CivilDawnUtc: null,
+                CivilDuskUtc: null
+            );
+        }
 
-        // 1. Fractional Year (gamma in radians)
-        double gamma = (2.0 * Math.PI / daysInYear) * (dayOfYear - 1 + ((hour - 12.0) / 24.0));
+        latitude = Math.Clamp(latitude, -90.0, 90.0);
+        if (longitude < -180.0 || longitude > 180.0)
+        {
+            longitude = (((longitude + 180.0) % 360.0) + 360.0) % 360.0 - 180.0;
+        }
 
-        // 2. Equation of Time (eqtime in minutes) and Solar Declination (delta in radians)
-        double eqTime = 229.18 * (0.000075 +
-                                 (0.001868 * Math.Cos(gamma)) -
-                                 (0.032077 * Math.Sin(gamma)) -
-                                 (0.014615 * Math.Cos(2.0 * gamma)) -
-                                 (0.040849 * Math.Sin(2.0 * gamma)));
+        DateTime normalizedUtc = utcTime.Kind == DateTimeKind.Local
+            ? utcTime.ToUniversalTime()
+            : DateTime.SpecifyKind(utcTime, DateTimeKind.Utc);
 
-        double delta = 0.006918 -
-                       (0.399912 * Math.Cos(gamma)) +
-                       (0.070257 * Math.Sin(gamma)) -
-                       (0.006758 * Math.Cos(2.0 * gamma)) +
-                       (0.000907 * Math.Sin(2.0 * gamma)) -
-                       (0.002697 * Math.Cos(3.0 * gamma)) +
-                       (0.001480 * Math.Sin(3.0 * gamma));
+        int dayOfYear = normalizedUtc.DayOfYear;
+        double hour = normalizedUtc.Hour + (normalizedUtc.Minute / 60.0) + (normalizedUtc.Second / 3600.0) + (normalizedUtc.Millisecond / 3600000.0);
+        int daysInYear = DateTime.IsLeapYear(normalizedUtc.Year) ? 366 : 365;
+
+        // 1 & 2. Equation of Time and Solar Declination at query instant
+        var (eqTime, delta) = ComputeEqTimeAndDeclination(dayOfYear, daysInYear, hour);
 
         // 3. True Solar Time (tst in minutes) & Solar Hour Angle (ha in degrees)
         double timeOffset = eqTime + (4.0 * longitude);
@@ -80,11 +91,12 @@ public static class SolarCalculator
         double zenithDeg = Math.Acos(cosZenith) * Rad2Deg;
         double elevationDeg = 90.0 - zenithDeg;
 
-        // 5. Compute Transitions (Sunrise/Sunset, Twilight, and Polar Phenomena)
-        var sunriseUtc = CalculateZenithTime(latitude, longitude, eqTime, delta, ZenithSunriseSunset, isSunrise: true);
-        var sunsetUtc = CalculateZenithTime(latitude, longitude, eqTime, delta, ZenithSunriseSunset, isSunrise: false);
-        var civilDawn = CalculateZenithTime(latitude, longitude, eqTime, delta, ZenithCivilTwilight, isSunrise: true);
-        var civilDusk = CalculateZenithTime(latitude, longitude, eqTime, delta, ZenithCivilTwilight, isSunrise: false);
+        // 5. Compute Transitions anchored at local solar noon with iterative refinement
+        // so Sunrise/Sunset/Dawn/Dusk remain invariant across the day without high-latitude drift.
+        var sunriseUtc = CalculateZenithTime(latitude, longitude, dayOfYear, daysInYear, ZenithSunriseSunset, isSunrise: true);
+        var sunsetUtc = CalculateZenithTime(latitude, longitude, dayOfYear, daysInYear, ZenithSunriseSunset, isSunrise: false);
+        var civilDawn = CalculateZenithTime(latitude, longitude, dayOfYear, daysInYear, ZenithCivilTwilight, isSunrise: true);
+        var civilDusk = CalculateZenithTime(latitude, longitude, dayOfYear, daysInYear, ZenithCivilTwilight, isSunrise: false);
 
         bool isPolarDay = (sunriseUtc == null && sunsetUtc == null && elevationDeg > -0.833);
         bool isPolarNight = (sunriseUtc == null && sunsetUtc == null && elevationDeg <= -0.833);
@@ -106,29 +118,72 @@ public static class SolarCalculator
         );
     }
 
-    private static TimeOnly? CalculateZenithTime(double latitude, double longitude, double eqTime, double delta, double targetZenithDeg, bool isSunrise)
+    private static (double EqTimeMinutes, double DeclinationRad) ComputeEqTimeAndDeclination(int dayOfYear, int daysInYear, double utcHour)
+    {
+        double gamma = (2.0 * Math.PI / daysInYear) * (dayOfYear - 1 + ((utcHour - 12.0) / 24.0));
+
+        double eqTime = 229.18 * (0.000075 +
+                                 (0.001868 * Math.Cos(gamma)) -
+                                 (0.032077 * Math.Sin(gamma)) -
+                                 (0.014615 * Math.Cos(2.0 * gamma)) -
+                                 (0.040849 * Math.Sin(2.0 * gamma)));
+
+        double delta = 0.006918 -
+                       (0.399912 * Math.Cos(gamma)) +
+                       (0.070257 * Math.Sin(gamma)) -
+                       (0.006758 * Math.Cos(2.0 * gamma)) +
+                       (0.000907 * Math.Sin(2.0 * gamma)) -
+                       (0.002697 * Math.Cos(3.0 * gamma)) +
+                       (0.001480 * Math.Sin(3.0 * gamma));
+
+        return (eqTime, delta);
+    }
+
+    private static TimeOnly? CalculateZenithTime(double latitude, double longitude, int dayOfYear, int daysInYear, double targetZenithDeg, bool isSunrise)
     {
         double latRad = latitude * Deg2Rad;
         double zenithRad = targetZenithDeg * Deg2Rad;
 
-        double cosHa = (Math.Cos(zenithRad) - (Math.Sin(latRad) * Math.Sin(delta))) /
-                       (Math.Cos(latRad) * Math.Cos(delta));
+        // Start evaluation at approximate local solar noon UTC (independent of query hour)
+        double estimateHour = ((12.0 - (longitude / 15.0)) % 24.0 + 24.0) % 24.0;
+        double minutesUtc = 0.0;
 
-        // Polar Day / Polar Night check: argument outside [-1, 1]
-        if (double.IsNaN(cosHa) || cosHa < -1.0 || cosHa > 1.0)
+        // 2-iteration refinement: first at solar noon, second at estimated event time
+        for (int iter = 0; iter < 2; iter++)
         {
-            return null;
+            var (eqTime, delta) = ComputeEqTimeAndDeclination(dayOfYear, daysInYear, estimateHour);
+
+            double denom = Math.Cos(latRad) * Math.Cos(delta);
+            if (Math.Abs(denom) < 1e-12)
+            {
+                return null;
+            }
+
+            double cosHa = (Math.Cos(zenithRad) - (Math.Sin(latRad) * Math.Sin(delta))) / denom;
+
+            // Polar Day / Polar Night check: argument outside [-1, 1]
+            if (!double.IsFinite(cosHa) || cosHa < -1.0 || cosHa > 1.0)
+            {
+                return null;
+            }
+
+            double haDeg = Math.Acos(cosHa) * Rad2Deg;
+            double hourAngle = isSunrise ? haDeg : -haDeg;
+
+            // UTC minutes from midnight: t = 720 - 4*(longitude + ha) - eqtime
+            minutesUtc = 720.0 - (4.0 * (longitude + hourAngle)) - eqTime;
+            if (!double.IsFinite(minutesUtc))
+            {
+                return null;
+            }
+
+            minutesUtc = ((minutesUtc % 1440.0) + 1440.0) % 1440.0;
+            estimateHour = minutesUtc / 60.0;
         }
 
-        double haDeg = Math.Acos(cosHa) * Rad2Deg;
-        double hourAngle = isSunrise ? haDeg : -haDeg;
-
-        // UTC minutes from midnight: t = 720 - 4*(longitude + ha) - eqtime
-        double minutesUtc = 720.0 - (4.0 * (longitude + hourAngle)) - eqTime;
-        minutesUtc = (minutesUtc % 1440.0 + 1440.0) % 1440.0;
-
         int totalSeconds = (int)Math.Round(minutesUtc * 60.0);
-        int hours = (totalSeconds / 3600) % 24;
+        totalSeconds = ((totalSeconds % 86400) + 86400) % 86400;
+        int hours = totalSeconds / 3600;
         int mins = (totalSeconds % 3600) / 60;
         int secs = totalSeconds % 60;
 
@@ -174,4 +229,4 @@ public static class SolarCalculator
 
         return (SolarState.Night, "Night Time", "🌙");
     }
-}
+}

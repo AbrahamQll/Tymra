@@ -47,7 +47,7 @@
                                                 <ColumnDefinition Width="1.4*"/>
                                                 <ColumnDefinition Width="*"/>
                                             </Grid.ColumnDefinitions>
-                                            <TextBox x:Name="InvoiceNumberInput" Header="Invoice #" Text="INV-20260903-01"/>
+                                            <TextBox x:Name="InvoiceNumberInput" Header="Invoice #" PlaceholderText="e.g. INV-20260903-01"/>
                                             <TextBox x:Name="InvoiceTaxRateInput" Grid.Column="1" Header="Tax Rate (%)" Text="0.0"/>
                                         </Grid>
 
@@ -228,11 +228,11 @@
                             <ColumnDefinition Width="*"/>
                             <ColumnDefinition Width="100"/>
                             <ColumnDefinition Width="110"/>
-                            <ColumnDefinition Width="90"/>
+                            <ColumnDefinition Width="Auto" MinWidth="90"/>
                         </Grid.ColumnDefinitions>
-                        <TextBlock Grid.Column="0" Text="Total" FontWeight="Bold" FontSize="13"/>
-                        <TextBlock x:Name="OverviewGrandTotalText" Grid.Column="3" Text="00:00:00" FontWeight="Bold" FontSize="13" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" HorizontalAlignment="Right" FontFamily="Segoe UI Variable Display" Typography.NumeralAlignment="Tabular"/>
-                        <TextBlock x:Name="OverviewGrandCostText" Grid.Column="4" Text="$0.00" FontWeight="Bold" FontSize="12" Foreground="#107C41" HorizontalAlignment="Right"/>
+                        <TextBlock Grid.Column="0" Text="Total" FontWeight="Bold" FontSize="13" VerticalAlignment="Center"/>
+                        <TextBlock x:Name="OverviewGrandTotalText" Grid.Column="3" Text="00:00:00" FontWeight="Bold" FontSize="13" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" HorizontalAlignment="Right" VerticalAlignment="Center" FontFamily="Segoe UI Variable Display" Typography.NumeralAlignment="Tabular"/>
+                        <TextBlock x:Name="OverviewGrandCostText" Grid.Column="4" Text="$0.00" FontWeight="Bold" FontSize="12" Foreground="#107C41" HorizontalAlignment="Right" VerticalAlignment="Center" TextWrapping="Wrap" MaxWidth="240"/>
                     </Grid>
                 </Grid>
             </StackPanel>
@@ -280,7 +280,7 @@
                                         <!-- Action (▶) -->
                                     </Grid.ColumnDefinitions>
 
-                                    <CheckBox Grid.Column="0" IsChecked="{Binding IsSelected, Mode=TwoWay}" VerticalAlignment="Center"/>
+                                    <CheckBox Grid.Column="0" IsChecked="{Binding IsSelected, Mode=TwoWay}" Click="AuditRowCheckBox_Click" VerticalAlignment="Center"/>
                                     <TextBlock Grid.Column="1" Text="{Binding TaskDescription}" FontWeight="SemiBold" FontSize="13" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
 
                                     <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
@@ -298,7 +298,7 @@
 
                                     <TextBlock Grid.Column="5" Text="{Binding FormattedDuration}" FontWeight="Bold" FontSize="13" VerticalAlignment="Center" HorizontalAlignment="Right" FontFamily="Segoe UI Variable Display" Typography.NumeralAlignment="Tabular"/>
 
-                                    <Button Grid.Column="6" Tag="{Binding Id}" Click="ContinueAuditEntry_Click" Style="{StaticResource AccentButtonStyle}" Width="28" Height="28" Padding="0" CornerRadius="14" ToolTipService.ToolTip="Continue task">
+                                    <Button Grid.Column="6" Tag="{Binding Id}" Click="ContinueAuditEntry_Click" Visibility="{Binding ContinueButtonVisibility}" Style="{StaticResource AccentButtonStyle}" Width="28" Height="28" Padding="0" CornerRadius="14" ToolTipService.ToolTip="Continue task">
                                         <FontIcon Glyph="&#xE768;" FontSize="9"/>
                                     </Button>
                                 </Grid>

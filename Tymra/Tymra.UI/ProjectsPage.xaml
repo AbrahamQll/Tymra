@@ -31,8 +31,9 @@
                                 <StackPanel Spacing="10" Width="260">
                                     <TextBlock Text="Create New Client" FontWeight="Bold" FontSize="14"/>
                                     <TextBox x:Name="NewClientNameInput" Header="Client Name" PlaceholderText="e.g. Pareto Software"/>
-                                    <TextBox x:Name="NewClientCurrencyInput" Header="Currency Symbol" Text="$" PlaceholderText="$ or € or ريال"/>
+                                    <TextBox x:Name="NewClientCurrencyInput" Header="Currency Symbol" Text="$" PlaceholderText="$ or € or ريال" TextChanged="NewClientCurrencyInput_TextChanged"/>
                                     <TextBox x:Name="NewClientRateInput" Header="Default Rate ($/hr)" Text="100.00" InputScope="Number"/>
+                                    <TextBlock x:Name="NewClientErrorText" FontSize="11" Foreground="#D13438" TextWrapping="Wrap" Visibility="Collapsed"/>
                                     <Button Click="SaveNewClient_Click" Content="Save Client" Style="{StaticResource AccentButtonStyle}" HorizontalAlignment="Stretch"/>
                                 </StackPanel>
                             </Flyout>
@@ -48,7 +49,7 @@
                                     <TextBox x:Name="NewProjectNameInput" Header="Project Name" PlaceholderText="e.g. Mobile App Dev"/>
 
                                     <!-- Client Selector -->
-                                    <ComboBox x:Name="NewProjectClientComboBox" Header="Assign Client (Optional)" PlaceholderText="Select client..." HorizontalAlignment="Stretch">
+                                    <ComboBox x:Name="NewProjectClientComboBox" Header="Assign Client (Optional)" PlaceholderText="Select client..." SelectionChanged="NewProjectClientComboBox_SelectionChanged" HorizontalAlignment="Stretch">
                                         <ComboBox.ItemTemplate>
                                             <DataTemplate>
                                                 <TextBlock Text="{Binding Name}" FontSize="12"/>
@@ -71,6 +72,7 @@
 
                                     <TextBox x:Name="NewProjectRateInput" Header="Hourly Rate ($/hr)" Text="120.00" InputScope="Number"/>
                                     <CheckBox x:Name="NewProjectBillableCheckBox" Content="Billable by default" IsChecked="True"/>
+                                    <TextBlock x:Name="NewProjectErrorText" FontSize="11" Foreground="#D13438" TextWrapping="Wrap" Visibility="Collapsed"/>
 
                                     <Button Click="SaveNewProject_Click" Content="Create Project" Style="{StaticResource AccentButtonStyle}" HorizontalAlignment="Stretch"/>
                                 </StackPanel>
@@ -100,7 +102,7 @@
                     <TextBlock Grid.Column="1" Text="Client" FontWeight="Bold" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
                     <TextBlock Grid.Column="2" Text="Rate" FontWeight="Bold" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
                     <TextBlock Grid.Column="3" Text="Billable" FontWeight="Bold" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
-                    <TextBlock Grid.Column="4" Text="" Width="30"/>
+                    <TextBlock Grid.Column="4" Text="" Width="60"/>
                 </Grid>
 
                 <!-- Projects List -->
@@ -167,7 +169,7 @@
                     <TextBlock Grid.Column="0" Text="Client Name" FontWeight="Bold" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
                     <TextBlock Grid.Column="1" Text="Currency" FontWeight="Bold" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
                     <TextBlock Grid.Column="2" Text="Default Rate" FontWeight="Bold" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
-                    <TextBlock Grid.Column="3" Text="" Width="30"/>
+                    <TextBlock Grid.Column="3" Text="" Width="60"/>
                 </Grid>
 
                 <!-- Clients List -->

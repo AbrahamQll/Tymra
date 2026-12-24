@@ -3,6 +3,8 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using System;
+using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using Tymra.Core;
@@ -12,6 +14,12 @@ namespace Tymra.UI
     public sealed partial class MainWindow : Window
     {
         public static new MainWindow? Current { get; private set; }
+        public static event Action? OnMainWindowClosing;
+
+        public string? InitialNavigationTag { get; set; }
+        public int CurrentThemeIndex { get; private set; }
+        public int CurrentColorModeIndex { get; private set; }
+        public event Action<int, int>? OnThemeChanged;
 
         public MultiStopwatchEngine MultiStopwatchEngine { get; }
         public StopwatchEngine StopwatchEngine { get; }
@@ -31,6 +39,9 @@ namespace Tymra.UI
         public void NotifyActiveEntryChanged() => OnActiveEntryExternallyChanged?.Invoke();
 
         private readonly DispatcherTimer _masterSupervisorTimer;
+        private readonly Dictionary<Guid, long> _expiredTimerOriginalUnix = new();
+        private readonly Dictionary<Guid, PipelineNodeStatus> _lastKnownPipelineStatuses = new();
+        private readonly Dictionary<Guid, long> _offlineCompletedPipelineUnix = new();
         private StopwatchPage? _stopwatchPageRef;
 
         public void RegisterStopwatchPage(StopwatchPage page) => _stopwatchPageRef = page;
@@ -47,14 +58,15 @@ namespace Tymra.UI
         public WorldCityPersistenceRepository WorldCityRepository { get; }
         public AppSettingsRepository SettingsRepository { get; }
 
-        public MainWindow()
+        public MainWindow() : this(null)
+        {
+        }
+
+        public MainWindow(string? initialNavigationTag)
         {
             this.InitializeComponent();
             Current = this;
-
-            // Remove legacy Win32 frame and extend modern Mica into titlebar
-            this.AppWindow.TitleBar.ButtonBackgroundColor = Windows.UI.Color.FromArgb(0, 0, 0, 0);
-            this.AppWindow.TitleBar.ButtonInactiveBackgroundColor = Windows.UI.Color.FromArgb(0, 0, 0, 0);
+            InitialNavigationTag = initialNavigationTag;
 
             // Set official Taskbar & Alt+Tab window icon
             string iconPath = Path.Combine(AppContext.BaseDirectory, "Assets", "AppIcon.ico");
@@ -113,7 +125,8 @@ namespace Tymra.UI
                         else if (overdueSec <= missedGraceSec && notifyMissed)
                         {
                             AppLogger.LogInfo("STARTUP_ALARMS", $"Alarm '{alarm.Title}' missed by {overdueSec / 60}m. Sending Missed Alert.");
-                            NotificationService.SendTimerToast("⚠️ Missed Alarm", $"Alarm '{alarm.Title}' was scheduled for {alarm.NextOccurrence.Value:h:mm:ss tt} ({overdueSec / 60}m ago).");
+                            string schedTime = alarm.NextOccurrence.Value.ToString("h:mm:ss tt", CultureInfo.InvariantCulture);
+                            NotificationService.SendTimerToast("⚠️ Missed Alarm", $"Alarm '{alarm.Title}' was scheduled for {schedTime} ({Math.Max(1, overdueSec / 60)}m ago).");
 
                             // Advance recurring or disable one-time
                             if (alarm.Days == AlarmDays.None)
@@ -133,7 +146,7 @@ namespace Tymra.UI
                         }
                         else
                         {
-                            AppLogger.LogInfo("STARTUP_ALARMS", $"Alarm '{alarm.Title}' overdue by >30m ({overdueSec / 60}m). Silent reset.");
+                            AppLogger.LogInfo("STARTUP_ALARMS", $"Alarm '{alarm.Title}' overdue by >{missedGraceSec / 60}m ({overdueSec / 60}m). Silent reset.");
                             if (alarm.Days == AlarmDays.None)
                             {
                                 var disabledAlarm = alarm with { IsEnabled = false, NextOccurrence = null };
@@ -174,18 +187,20 @@ namespace Tymra.UI
                         if (overdueSec <= activeGraceSec)
                         {
                             AppLogger.LogInfo("STARTUP_TIMERS", $"Timer '{p.Title}' overdue by {overdueSec}s (within active grace). Triggering ring!");
+                            _expiredTimerOriginalUnix[p.Id] = targetExpiryUnix;
                             CountdownEngine.RestoreTimer(p.Id, p.Title, p.InitialDuration, TimeSpan.Zero, isRunning: false, p.SoundName);
+                            TimerRepository.SaveTimer(CountdownEngine.GetTimer(p.Id)!, targetExpiryUnix);
                         }
                         else if (overdueSec <= missedGraceSec && notifyMissed)
                         {
                             AppLogger.LogInfo("STARTUP_TIMERS", $"Timer '{p.Title}' missed by {overdueSec / 60}m. Sending Missed Alert.");
-                            NotificationService.SendTimerToast("⚠️ Missed Timer", $"Timer '{p.Title}' finished {overdueSec / 60}m ago while app was closed.");
+                            NotificationService.SendTimerToast("⚠️ Missed Timer", $"Timer '{p.Title}' finished {Math.Max(1, overdueSec / 60)}m ago while app was closed.");
                             CountdownEngine.RestoreTimer(p.Id, p.Title, p.InitialDuration, p.InitialDuration, isRunning: false, p.SoundName);
                             TimerRepository.SaveTimer(CountdownEngine.GetTimer(p.Id)!, nowUnix);
                         }
                         else
                         {
-                            AppLogger.LogInfo("STARTUP_TIMERS", $"Timer '{p.Title}' overdue by >30m. Silent reset.");
+                            AppLogger.LogInfo("STARTUP_TIMERS", $"Timer '{p.Title}' overdue by >{missedGraceSec / 60}m. Silent reset.");
                             CountdownEngine.RestoreTimer(p.Id, p.Title, p.InitialDuration, p.InitialDuration, isRunning: false, p.SoundName);
                             TimerRepository.SaveTimer(CountdownEngine.GetTimer(p.Id)!, nowUnix);
                         }
@@ -198,17 +213,18 @@ namespace Tymra.UI
                 }
                 else if (p.RemainingDuration <= TimeSpan.Zero && p.InitialDuration > TimeSpan.Zero)
                 {
-                    // Previously expired while running: avoid re-ringing indefinitely across subsequent launches
+                    // Previously expired while running: preserve original expiry timestamp so grace window never resets on relaunch
                     long overdueSec = Math.Max(0, nowUnix - p.StartTimestampUnix);
                     if (overdueSec <= activeGraceSec)
                     {
+                        _expiredTimerOriginalUnix[p.Id] = p.StartTimestampUnix;
                         CountdownEngine.RestoreTimer(p.Id, p.Title, p.InitialDuration, TimeSpan.Zero, isRunning: false, p.SoundName);
                     }
                     else
                     {
                         if (overdueSec <= missedGraceSec && notifyMissed)
                         {
-                            NotificationService.SendTimerToast("⚠️ Missed Timer", $"Timer '{p.Title}' finished {overdueSec / 60}m ago while app was closed.");
+                            NotificationService.SendTimerToast("⚠️ Missed Timer", $"Timer '{p.Title}' finished {Math.Max(1, overdueSec / 60)}m ago while app was closed.");
                         }
                         CountdownEngine.RestoreTimer(p.Id, p.Title, p.InitialDuration, p.InitialDuration, isRunning: false, p.SoundName);
                         TimerRepository.SaveTimer(CountdownEngine.GetTimer(p.Id)!, nowUnix);
@@ -220,33 +236,61 @@ namespace Tymra.UI
                 }
             }
 
-            // 3b. Pre-load pipeline graph so background monitoring & automation run on every tab
-            var (persistedNodes, persistedConns, maxPipelineUpdated) = PipelineRepository.LoadGraph();
+            // 3b. Pre-load pipeline graph with per-node timestamps & missed/grace evaluation
+            var (persistedNodes, persistedConns, nodeTimestamps, _) = PipelineRepository.LoadGraphWithTimestamps();
             if (persistedNodes.Count > 0)
             {
-                var previouslyCompletedIds = new HashSet<Guid>(
-                    persistedNodes.Where(n => n.Status == PipelineNodeStatus.Completed).Select(n => n.Id));
+                var previousStatuses = persistedNodes.ToDictionary(n => n.Id, n => n.Status);
+                var offlineCompletionUnix = ComputeOfflineCompletionUnix(persistedNodes, persistedConns, nodeTimestamps, nowUnix);
 
-                long bgDelta = maxPipelineUpdated > 0 ? Math.Max(0, nowUnix - maxPipelineUpdated) : 0;
-                PipelineEngine.RestoreGraph(persistedNodes, persistedConns, bgDelta);
+                PipelineEngine.RestoreGraphWithTimestamps(persistedNodes, persistedConns, nodeTimestamps, nowUnix);
 
                 foreach (var node in PipelineEngine.GetAllNodes())
                 {
+                    bool hadPrev = previousStatuses.TryGetValue(node.Id, out var prevStatus);
+                    _lastKnownPipelineStatuses[node.Id] = node.Status;
+
                     if (node.Status == PipelineNodeStatus.Completed)
                     {
-                        NotifiedCompletedPipelineNodes.Add(node.Id);
-                        if (!previouslyCompletedIds.Contains(node.Id))
+                        if (hadPrev && prevStatus == PipelineNodeStatus.Completed)
                         {
-                            if (notifyMissed)
+                            NotifiedCompletedPipelineNodes.Add(node.Id);
+                        }
+                        else
+                        {
+                            long finishUnix = offlineCompletionUnix.TryGetValue(node.Id, out var fu) ? fu : nowUnix;
+                            long overdueSec = Math.Max(0, nowUnix - finishUnix);
+
+                            if (overdueSec <= activeGraceSec)
                             {
-                                NotificationService.SendTimerToast("⚠️ Missed Pipeline Step", $"Step '{node.Title}' completed while Tymra was closed.");
+                                // Within active grace: let supervisor ring it and keep original completion timestamp
+                                AppLogger.LogInfo("STARTUP_PIPELINES", $"Pipeline step '{node.Title}' finished {overdueSec}s ago (within active grace). Triggering ring!");
+                                _offlineCompletedPipelineUnix[node.Id] = finishUnix;
+                                PipelineRepository.SaveNode(node, finishUnix);
                             }
-                            PipelineRepository.SaveNode(node, nowUnix);
+                            else if (overdueSec <= missedGraceSec && notifyMissed)
+                            {
+                                AppLogger.LogInfo("STARTUP_PIPELINES", $"Pipeline step '{node.Title}' missed by {overdueSec / 60}m. Sending Missed Alert.");
+                                NotifiedCompletedPipelineNodes.Add(node.Id);
+                                NotificationService.SendTimerToast("⚠️ Missed Pipeline Step", $"Step '{node.Title}' completed {Math.Max(1, overdueSec / 60)}m ago while Tymra was closed.");
+                                PipelineRepository.SaveNode(node, finishUnix);
+                            }
+                            else
+                            {
+                                AppLogger.LogInfo("STARTUP_PIPELINES", $"Pipeline step '{node.Title}' overdue by {overdueSec / 60}m. Silent mark.");
+                                NotifiedCompletedPipelineNodes.Add(node.Id);
+                                PipelineRepository.SaveNode(node, finishUnix);
+                            }
                         }
                     }
-                    else if (bgDelta > 0 && node.Status == PipelineNodeStatus.Running)
+                    else if (node.Status == PipelineNodeStatus.Running)
                     {
-                        PipelineRepository.SaveNode(node, nowUnix);
+                        bool statusChanged = !hadPrev || prevStatus != PipelineNodeStatus.Running;
+                        bool timestampAdvanced = !nodeTimestamps.TryGetValue(node.Id, out var savedTs) || savedTs < nowUnix;
+                        if (statusChanged || timestampAdvanced)
+                        {
+                            PipelineRepository.SaveNode(node, nowUnix);
+                        }
                     }
                 }
             }
@@ -257,6 +301,8 @@ namespace Tymra.UI
 
             _masterSupervisorTimer.Tick += (s, e) =>
             {
+                long tickUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+
                 // Track last external active window for Auto-Detect
                 WindowTracker.SampleForegroundWindow();
 
@@ -273,30 +319,55 @@ namespace Tymra.UI
                 {
                     if (timer.IsExpired)
                     {
-                        if (!notifiedTimers.Contains(timer.Id))
+                        if (notifiedTimers.Add(timer.Id))
                         {
-                            notifiedTimers.Add(timer.Id);
                             AppLogger.LogInfo("SUPERVISOR_TIMER", $"Timer '{timer.Title}' expired!");
                             StickyAlarmService.ShowTimerNotification(timer.Id, timer.Title, timer.SoundName);
-                            TimerRepository.SaveTimer(timer, DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+
+                            // Preserve original expiry timestamp if restored already expired on startup
+                            long expiryUnix = _expiredTimerOriginalUnix.TryGetValue(timer.Id, out long origUnix)
+                                ? origUnix
+                                : tickUnix;
+                            _expiredTimerOriginalUnix[timer.Id] = expiryUnix;
+                            TimerRepository.SaveTimer(timer, expiryUnix);
                         }
                     }
                     else
                     {
                         notifiedTimers.Remove(timer.Id);
+                        _expiredTimerOriginalUnix.Remove(timer.Id);
                     }
                 }
 
                 // Pipelines Check (runs even when user is not on PipelinesPage)
-                foreach (var node in PipelineEngine.GetAllNodes())
+                var allNodes = PipelineEngine.GetAllNodes();
+                var activeIds = new HashSet<Guid>(allNodes.Count);
+
+                foreach (var node in allNodes)
                 {
+                    activeIds.Add(node.Id);
+                    bool hadPrev = _lastKnownPipelineStatuses.TryGetValue(node.Id, out var prevStatus);
+                    _lastKnownPipelineStatuses[node.Id] = node.Status;
+
+                    if (node.Status == PipelineNodeStatus.Running && (!hadPrev || prevStatus != PipelineNodeStatus.Running))
+                    {
+                        // Persist newly running nodes (including auto-started downstream children) immediately
+                        AppLogger.LogDebug("SUPERVISOR_PIPELINE", $"Persisting newly running pipeline node '{node.Title}'.");
+                        PipelineRepository.SaveNode(node, tickUnix);
+                    }
+
                     if (node.Status == PipelineNodeStatus.Completed)
                     {
                         if (NotifiedCompletedPipelineNodes.Add(node.Id))
                         {
                             AppLogger.LogInfo("SUPERVISOR_PIPELINE", $"Pipeline node '{node.Title}' completed!");
                             StickyAlarmService.ShowPipelineNotification(node.Id, $"Workflow: {node.Title}", node.SoundName);
-                            PipelineRepository.SaveNode(node, DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+
+                            long saveUnix = _offlineCompletedPipelineUnix.TryGetValue(node.Id, out long origUnix)
+                                ? origUnix
+                                : tickUnix;
+                            _offlineCompletedPipelineUnix.Remove(node.Id);
+                            PipelineRepository.SaveNode(node, saveUnix);
 
                             if (!string.IsNullOrWhiteSpace(node.ExecutablePath))
                             {
@@ -309,11 +380,28 @@ namespace Tymra.UI
                     else
                     {
                         NotifiedCompletedPipelineNodes.Remove(node.Id);
+                        _offlineCompletedPipelineUnix.Remove(node.Id);
+                    }
+                }
+
+                // Prune deleted pipeline nodes from tracking dictionary
+                if (_lastKnownPipelineStatuses.Count > activeIds.Count)
+                {
+                    var staleIds = _lastKnownPipelineStatuses.Keys.Where(id => !activeIds.Contains(id)).ToList();
+                    foreach (var staleId in staleIds)
+                    {
+                        _lastKnownPipelineStatuses.Remove(staleId);
+                        _offlineCompletedPipelineUnix.Remove(staleId);
                     }
                 }
             };
             _masterSupervisorTimer.Start();
             AppLogger.LogInfo("SUPERVISOR", "Master supervisor ticker started (Interval: 1s).");
+
+            if (Content is FrameworkElement rootElement)
+            {
+                rootElement.ActualThemeChanged += RootElement_ActualThemeChanged;
+            }
 
             this.Closed += MainWindow_Closed;
 
@@ -323,23 +411,149 @@ namespace Tymra.UI
             ApplyTheme(savedTheme, savedColorMode);
         }
 
+        private static Dictionary<Guid, long> ComputeOfflineCompletionUnix(
+            List<PipelineNodeItem> persistedNodes,
+            List<(Guid Source, Guid Target)> persistedConns,
+            Dictionary<Guid, long> nodeTimestamps,
+            long nowUnix)
+        {
+            var completedUnix = new Dictionary<Guid, long>();
+            var simStatus = new Dictionary<Guid, PipelineNodeStatus>(persistedNodes.Count);
+            var simRem = new Dictionary<Guid, double>(persistedNodes.Count);
+            var simStart = new Dictionary<Guid, double>();
+            var targets = new Dictionary<Guid, List<Guid>>(persistedNodes.Count);
+            var parents = new Dictionary<Guid, List<Guid>>(persistedNodes.Count);
+
+            foreach (var n in persistedNodes)
+            {
+                simStatus[n.Id] = n.Status;
+                simRem[n.Id] = Math.Max(0.0, n.RemainingDuration.TotalSeconds);
+                targets[n.Id] = new List<Guid>();
+                parents[n.Id] = new List<Guid>();
+                if (n.Status == PipelineNodeStatus.Running)
+                {
+                    long ts = nodeTimestamps.TryGetValue(n.Id, out var savedTs) ? Math.Min(savedTs, nowUnix) : nowUnix;
+                    simStart[n.Id] = ts;
+                }
+            }
+
+            foreach (var (src, tgt) in persistedConns)
+            {
+                if (src != tgt && targets.ContainsKey(src) && parents.ContainsKey(tgt))
+                {
+                    if (!targets[src].Contains(tgt)) targets[src].Add(tgt);
+                    if (!parents[tgt].Contains(src)) parents[tgt].Add(src);
+                }
+            }
+
+            while (true)
+            {
+                Guid earliestId = Guid.Empty;
+                double earliestFinish = double.PositiveInfinity;
+
+                foreach (var (id, status) in simStatus)
+                {
+                    if (status != PipelineNodeStatus.Running) continue;
+                    double start = simStart.TryGetValue(id, out var s) ? s : nowUnix;
+                    double finish = start + simRem[id];
+                    if (finish <= nowUnix && finish < earliestFinish)
+                    {
+                        earliestId = id;
+                        earliestFinish = finish;
+                    }
+                }
+
+                if (earliestId == Guid.Empty) break;
+
+                simStatus[earliestId] = PipelineNodeStatus.Completed;
+                simRem[earliestId] = 0.0;
+                simStart.Remove(earliestId);
+                completedUnix[earliestId] = (long)Math.Floor(earliestFinish);
+
+                var cascadeQueue = new Queue<Guid>();
+                cascadeQueue.Enqueue(earliestId);
+                while (cascadeQueue.Count > 0)
+                {
+                    var finishedId = cascadeQueue.Dequeue();
+                    foreach (var tgtId in targets[finishedId])
+                    {
+                        bool allParentsDone = parents[tgtId].All(p => simStatus[p] == PipelineNodeStatus.Completed);
+                        if (allParentsDone && (simStatus[tgtId] == PipelineNodeStatus.Idle || simStatus[tgtId] == PipelineNodeStatus.Paused))
+                        {
+                            if (simRem[tgtId] <= 0.0)
+                            {
+                                simStatus[tgtId] = PipelineNodeStatus.Completed;
+                                completedUnix[tgtId] = (long)Math.Floor(earliestFinish);
+                                cascadeQueue.Enqueue(tgtId);
+                            }
+                            else
+                            {
+                                simStatus[tgtId] = PipelineNodeStatus.Running;
+                                simStart[tgtId] = earliestFinish;
+                            }
+                        }
+                    }
+                }
+            }
+
+            return completedUnix;
+        }
+
+        private void RootElement_ActualThemeChanged(FrameworkElement sender, object args)
+        {
+            if (CurrentColorModeIndex == 0 && CurrentThemeIndex is not (4 or 5 or 6))
+            {
+                ApplyTheme(CurrentThemeIndex, CurrentColorModeIndex);
+            }
+        }
+
         private void MainWindow_Closed(object sender, WindowEventArgs args)
         {
             try
             {
                 _masterSupervisorTimer.Stop();
+
+                if (Content is FrameworkElement rootElement)
+                {
+                    rootElement.ActualThemeChanged -= RootElement_ActualThemeChanged;
+                }
+
+                try { OnMainWindowClosing?.Invoke(); } catch { }
+
+                // Navigate ContentFrame away so the active page's OnNavigatedFrom runs and detaches timers/events
+                try
+                {
+                    ContentFrame.Navigate(typeof(Page));
+                    ContentFrame.BackStack.Clear();
+                    ContentFrame.Content = null;
+                }
+                catch { }
+
                 _stopwatchPageRef?.Cleanup();
                 StickyAlarmService.StopAudio();
                 StickyAlarmService.Unregister();
                 SoundManager.Dispose();
             }
             catch { }
+            finally
+            {
+                Current = null;
+            }
         }
 
         private void NavView_Loaded(object sender, RoutedEventArgs e)
         {
-            // Restore last active tab from SQLite
-            string savedTab = SettingsRepository.GetSetting("LastActiveTab", "Dashboard");
+            // Honor cold-boot notification target if provided, otherwise restore last active tab from SQLite
+            string savedTab;
+            if (!string.IsNullOrWhiteSpace(InitialNavigationTag))
+            {
+                savedTab = InitialNavigationTag;
+                InitialNavigationTag = null;
+            }
+            else
+            {
+                savedTab = SettingsRepository.GetSetting("LastActiveTab", "Dashboard");
+            }
 
             if (savedTab == "Settings")
             {
@@ -447,6 +661,9 @@ namespace Tymra.UI
 
         public void ApplyTheme(int themeIndex, int colorModeIndex)
         {
+            CurrentThemeIndex = themeIndex;
+            CurrentColorModeIndex = colorModeIndex;
+
             // 1. Color Mode (System Default, Dark, Light)
             var elementTheme = colorModeIndex switch
             {
@@ -460,21 +677,14 @@ namespace Tymra.UI
                 rootElement.RequestedTheme = elementTheme;
             }
 
-            // Sync modern titlebar button colors with theme
-            var titleBar = this.AppWindow.TitleBar;
-            bool isDark = elementTheme == ElementTheme.Dark || (elementTheme == ElementTheme.Default && Application.Current.RequestedTheme == ApplicationTheme.Dark);
-
-            titleBar.ButtonForegroundColor = isDark
-                ? Windows.UI.Color.FromArgb(255, 255, 255, 255)
-                : Windows.UI.Color.FromArgb(255, 20, 20, 20);
-
-            titleBar.ButtonHoverBackgroundColor = isDark
-                ? Windows.UI.Color.FromArgb(30, 255, 255, 255)
-                : Windows.UI.Color.FromArgb(20, 0, 0, 0);
-
-            titleBar.ButtonHoverForegroundColor = isDark
-                ? Windows.UI.Color.FromArgb(255, 255, 255, 255)
-                : Windows.UI.Color.FromArgb(255, 0, 0, 0);
+            bool isDark = elementTheme switch
+            {
+                ElementTheme.Dark => true,
+                ElementTheme.Light => false,
+                _ => (Content is FrameworkElement fe && fe.ActualTheme != ElementTheme.Default)
+                    ? fe.ActualTheme == ElementTheme.Dark
+                    : Application.Current.RequestedTheme == ApplicationTheme.Dark
+            };
 
             // 2. Backdrop Materials & Solid Theme Modes
             var rootGrid = Content as FrameworkElement;
@@ -525,17 +735,54 @@ namespace Tymra.UI
                     break;
             }
 
-            // Re-sync titlebar foreground and hover colors for forced dark/light themes
+            // 3. Explicitly sync ALL titlebar background, foreground, and button colors so caption buttons
+            // never become invisible (white-on-white or dark-on-dark) when app theme differs from OS theme.
             bool effectiveDark = themeIndex is 4 or 5 || (themeIndex != 6 && isDark);
-            titleBar.ButtonForegroundColor = effectiveDark
+            ApplyTitleBarThemeColors(this.AppWindow.TitleBar, themeIndex, effectiveDark);
+
+            OnThemeChanged?.Invoke(themeIndex, colorModeIndex);
+        }
+
+        internal static void ApplyTitleBarThemeColors(Microsoft.UI.Windowing.AppWindowTitleBar titleBar, int themeIndex, bool effectiveDark)
+        {
+            Windows.UI.Color bgColor = themeIndex switch
+            {
+                4 => Windows.UI.Color.FromArgb(255, 0, 0, 0),
+                5 => Windows.UI.Color.FromArgb(255, 11, 13, 22),
+                6 => Windows.UI.Color.FromArgb(255, 245, 246, 248),
+                _ => effectiveDark
+                    ? Windows.UI.Color.FromArgb(255, 32, 32, 32)
+                    : Windows.UI.Color.FromArgb(255, 243, 243, 243)
+            };
+
+            Windows.UI.Color fgColor = effectiveDark
                 ? Windows.UI.Color.FromArgb(255, 255, 255, 255)
                 : Windows.UI.Color.FromArgb(255, 20, 20, 20);
-            titleBar.ButtonHoverBackgroundColor = effectiveDark
-                ? Windows.UI.Color.FromArgb(30, 255, 255, 255)
-                : Windows.UI.Color.FromArgb(20, 0, 0, 0);
-            titleBar.ButtonHoverForegroundColor = effectiveDark
-                ? Windows.UI.Color.FromArgb(255, 255, 255, 255)
-                : Windows.UI.Color.FromArgb(255, 0, 0, 0);
+
+            Windows.UI.Color inactiveFgColor = effectiveDark
+                ? Windows.UI.Color.FromArgb(255, 160, 160, 160)
+                : Windows.UI.Color.FromArgb(255, 110, 110, 110);
+
+            Windows.UI.Color hoverBgColor = effectiveDark
+                ? Windows.UI.Color.FromArgb(255, 52, 52, 52)
+                : Windows.UI.Color.FromArgb(255, 224, 224, 224);
+
+            Windows.UI.Color pressedBgColor = effectiveDark
+                ? Windows.UI.Color.FromArgb(255, 68, 68, 68)
+                : Windows.UI.Color.FromArgb(255, 204, 204, 204);
+
+            titleBar.BackgroundColor = bgColor;
+            titleBar.InactiveBackgroundColor = bgColor;
+            titleBar.ForegroundColor = fgColor;
+            titleBar.InactiveForegroundColor = inactiveFgColor;
+            titleBar.ButtonBackgroundColor = bgColor;
+            titleBar.ButtonInactiveBackgroundColor = bgColor;
+            titleBar.ButtonForegroundColor = fgColor;
+            titleBar.ButtonInactiveForegroundColor = inactiveFgColor;
+            titleBar.ButtonHoverBackgroundColor = hoverBgColor;
+            titleBar.ButtonHoverForegroundColor = fgColor;
+            titleBar.ButtonPressedBackgroundColor = pressedBgColor;
+            titleBar.ButtonPressedForegroundColor = fgColor;
         }
     }
 }

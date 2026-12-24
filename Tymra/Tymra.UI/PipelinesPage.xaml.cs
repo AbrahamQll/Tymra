@@ -43,10 +43,53 @@ namespace Tymra.UI
             set { _formattedRemainingTime = value; OnPropertyChanged(nameof(FormattedRemainingTime)); }
         }
 
-        public int Days { get; set; } = 0;
-        public int Hours { get; set; } = 0;
-        public int Minutes { get; set; } = 5;
-        public int Seconds { get; set; } = 0;
+        private int _days = 0;
+        public int Days
+        {
+            get => _days;
+            set
+            {
+                _days = Math.Clamp(value, 0, 999);
+                OnPropertyChanged(nameof(Days));
+                OnPropertyChanged(nameof(DaysDisplay));
+            }
+        }
+
+        private int _hours = 0;
+        public int Hours
+        {
+            get => _hours;
+            set
+            {
+                _hours = Math.Clamp(value, 0, 23);
+                OnPropertyChanged(nameof(Hours));
+                OnPropertyChanged(nameof(HoursDisplay));
+            }
+        }
+
+        private int _minutes = 5;
+        public int Minutes
+        {
+            get => _minutes;
+            set
+            {
+                _minutes = Math.Clamp(value, 0, 59);
+                OnPropertyChanged(nameof(Minutes));
+                OnPropertyChanged(nameof(MinutesDisplay));
+            }
+        }
+
+        private int _seconds = 0;
+        public int Seconds
+        {
+            get => _seconds;
+            set
+            {
+                _seconds = Math.Clamp(value, 0, 59);
+                OnPropertyChanged(nameof(Seconds));
+                OnPropertyChanged(nameof(SecondsDisplay));
+            }
+        }
 
         public string DaysDisplay => $"{Days}";
         public string HoursDisplay => $"{Hours:D2}";
@@ -55,6 +98,10 @@ namespace Tymra.UI
 
         public void NotifyDigitChanges()
         {
+            OnPropertyChanged(nameof(Days));
+            OnPropertyChanged(nameof(Hours));
+            OnPropertyChanged(nameof(Minutes));
+            OnPropertyChanged(nameof(Seconds));
             OnPropertyChanged(nameof(DaysDisplay));
             OnPropertyChanged(nameof(HoursDisplay));
             OnPropertyChanged(nameof(MinutesDisplay));
@@ -185,6 +232,13 @@ namespace Tymra.UI
         private readonly DispatcherTimer _renderTimer;
         private readonly ObservableCollection<PipelineNodeViewModel> _nodeViewModels = new();
         private bool _isSyncing;
+        private bool _isDialogOpen;
+
+        private const double CanvasWidth = 4000;
+        private const double CanvasHeight = 3000;
+        private const double MinNodeMargin = 20;
+        private const double MaxNodeX = CanvasWidth - 350;
+        private const double MaxNodeY = CanvasHeight - 460;
 
         // Cached brushes to avoid per-tick allocations
         private static readonly SolidColorBrush RunningNodeBrush = new(Windows.UI.Color.FromArgb(255, 0, 120, 212));
@@ -237,6 +291,7 @@ namespace Tymra.UI
             base.OnNavigatedFrom(e);
             StickyAlarmService.OnItemDismissed -= HandleItemDismissed;
             _renderTimer.Stop();
+            EndDrag();
         }
 
         private void RestoreAndSyncGraphFromDb()
@@ -245,14 +300,12 @@ namespace Tymra.UI
             var repo = MainWindow.Current?.PipelineRepository;
             if (engine == null || repo == null) return;
 
-            var (persistedNodes, connections, maxLastUpdated) = repo.LoadGraph();
+            var (persistedNodes, connections, nodeTimestamps, _) = repo.LoadGraphWithTimestamps();
 
             if (persistedNodes.Count > 0 && engine.GetAllNodes().Count == 0)
             {
                 long nowUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-                long backgroundDelta = maxLastUpdated > 0 ? Math.Max(0, nowUnix - maxLastUpdated) : 0;
-
-                engine.RestoreGraph(persistedNodes, connections, backgroundDelta);
+                engine.RestoreGraphWithTimestamps(persistedNodes, connections, nodeTimestamps, nowUnix);
             }
 
             SyncNodesFromEngine();
@@ -268,7 +321,11 @@ namespace Tymra.UI
             var settings = MainWindow.Current?.SettingsRepository;
             string isInitialized = settings?.GetSetting("Pipelines_Initialized", "false") ?? "false";
 
-            if (nodes.Count == 0 && isInitialized == "false")
+            if (nodes.Count > 0 && isInitialized == "false")
+            {
+                settings?.SetSetting("Pipelines_Initialized", "true");
+            }
+            else if (nodes.Count == 0 && isInitialized == "false")
             {
                 Guid p1 = engine.CreateNode("Step 1: Build", TimeSpan.FromMinutes(5), 100, 120, "Alert_01");
                 Guid p2 = engine.CreateNode("Step 2: Deploy", TimeSpan.FromMinutes(10), 520, 120, "Alert_01");
@@ -346,33 +403,42 @@ namespace Tymra.UI
             var engine = MainWindow.Current?.PipelineEngine;
             if (engine == null) return;
 
-            foreach (var vm in _nodeViewModels)
+            bool prevSyncing = _isSyncing;
+            _isSyncing = true;
+            try
             {
-                vm.AvailableTargetNodes.Clear();
-                vm.ConnectedTargetItems.Clear();
-
-                var item = engine.GetNode(vm.Id);
-                var connectedTargets = item?.TargetNodeIds ?? new List<Guid>();
-
-                foreach (var other in _nodeViewModels)
+                foreach (var vm in _nodeViewModels)
                 {
-                    if (other.Id != vm.Id)
+                    vm.AvailableTargetNodes.Clear();
+                    vm.ConnectedTargetItems.Clear();
+
+                    var item = engine.GetNode(vm.Id);
+                    var connectedTargets = item?.TargetNodeIds ?? new List<Guid>();
+
+                    foreach (var other in _nodeViewModels)
                     {
-                        if (!connectedTargets.Contains(other.Id))
+                        if (other.Id != vm.Id)
                         {
-                            vm.AvailableTargetNodes.Add(other);
+                            if (!connectedTargets.Contains(other.Id))
+                            {
+                                vm.AvailableTargetNodes.Add(other);
+                            }
+                        }
+
+                        if (connectedTargets.Contains(other.Id))
+                        {
+                            vm.ConnectedTargetItems.Add(new ConnectedTargetDisplayItem(
+                                TargetId: other.Id,
+                                TargetTitle: other.Title,
+                                ConnectionTag: $"{vm.Id}|{other.Id}"
+                            ));
                         }
                     }
-
-                    if (connectedTargets.Contains(other.Id))
-                    {
-                        vm.ConnectedTargetItems.Add(new ConnectedTargetDisplayItem(
-                            TargetId: other.Id,
-                            TargetTitle: other.Title,
-                            ConnectionTag: $"{vm.Id}|{other.Id}"
-                        ));
-                    }
                 }
+            }
+            finally
+            {
+                _isSyncing = prevSyncing;
             }
         }
 
@@ -389,7 +455,7 @@ namespace Tymra.UI
                 if (item != null)
                 {
                     var prevStatus = vm.Status;
-                    if (DateTime.UtcNow < vm.StatusHintUntilUtc && item.Status == PipelineNodeStatus.Idle) continue;
+                    if (DateTime.UtcNow < vm.StatusHintUntilUtc && item.Status is PipelineNodeStatus.Idle or PipelineNodeStatus.Paused) continue;
                     vm.ProgressPercentage = item.ProgressPercentage;
                     vm.Status = item.Status;
                     vm.PlayPauseGlyph = item.Status == PipelineNodeStatus.Running ? "\uE769" : "\uE768";
@@ -398,6 +464,10 @@ namespace Tymra.UI
                     if (prevStatus != item.Status)
                     {
                         requiresCableRedraw = true;
+                        if (item.Status == PipelineNodeStatus.Running)
+                        {
+                            PersistNodeToDb(item.Id);
+                        }
                     }
 
                     // Process Node Completion Trigger using shared tracking set in MainWindow
@@ -405,7 +475,7 @@ namespace Tymra.UI
                     if (item.Status == PipelineNodeStatus.Completed && notifiedSet != null && notifiedSet.Add(item.Id))
                     {
                         StickyAlarmService.ShowPipelineNotification(item.Id, $"Workflow: {item.Title}", item.SoundName);
-                        PersistNodeToDb(item.Id);
+                        PersistNodeAndDownstream(item.Id);
 
                         if (!string.IsNullOrWhiteSpace(item.ExecutablePath))
                         {
@@ -556,8 +626,8 @@ namespace Tymra.UI
             if (_draggingVm != null)
             {
                 var curPos = e.GetCurrentPoint(GraphCanvas).Position;
-                double newX = Math.Max(20, _nodeStartPos.X + (curPos.X - _dragStartPointer.X));
-                double newY = Math.Max(20, _nodeStartPos.Y + (curPos.Y - _dragStartPointer.Y));
+                double newX = Math.Clamp(_nodeStartPos.X + (curPos.X - _dragStartPointer.X), MinNodeMargin, MaxNodeX);
+                double newY = Math.Clamp(_nodeStartPos.Y + (curPos.Y - _dragStartPointer.Y), MinNodeMargin, MaxNodeY);
 
                 _draggingVm.PositionX = newX;
                 _draggingVm.PositionY = newY;
@@ -580,17 +650,47 @@ namespace Tymra.UI
         {
             if (_draggingVm != null)
             {
-                var repo = MainWindow.Current?.PipelineRepository;
-                long nowUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-                repo?.UpdateNodePosition(_draggingVm.Id, _draggingVm.PositionX, _draggingVm.PositionY, nowUnix);
-
-                UpdateContainerCanvasPosition(_draggingVm);
-                DrawCables();
-                _draggingVm = null;
-                _draggingCaptureElement?.ReleasePointerCapture(e.Pointer);
-                _draggingCaptureElement = null;
+                EndDrag(e.Pointer);
                 e.Handled = true;
             }
+        }
+
+        private void HeaderGrip_PointerCaptureLost(object sender, PointerRoutedEventArgs e)
+        {
+            if (_draggingVm != null)
+            {
+                EndDrag(e.Pointer);
+            }
+        }
+
+        private void HeaderGrip_PointerCanceled(object sender, PointerRoutedEventArgs e)
+        {
+            if (_draggingVm != null)
+            {
+                EndDrag(e.Pointer);
+            }
+        }
+
+        private void EndDrag(Pointer? pointer = null)
+        {
+            if (_draggingVm == null) return;
+
+            var repo = MainWindow.Current?.PipelineRepository;
+            long nowUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            repo?.UpdateNodePosition(_draggingVm.Id, _draggingVm.PositionX, _draggingVm.PositionY, nowUnix);
+
+            UpdateContainerCanvasPosition(_draggingVm);
+            DrawCables();
+            _draggingVm = null;
+            if (pointer != null)
+            {
+                try { _draggingCaptureElement?.ReleasePointerCapture(pointer); } catch { }
+            }
+            else
+            {
+                try { _draggingCaptureElement?.ReleasePointerCaptures(); } catch { }
+            }
+            _draggingCaptureElement = null;
         }
 
         private void GraphCanvas_PointerMoved(object sender, PointerRoutedEventArgs e)
@@ -623,7 +723,7 @@ namespace Tymra.UI
         {
             if (sender is FrameworkElement fe && fe.Tag is Guid id && FindVm(id) is PipelineNodeViewModel vm)
             {
-                if (vm.Status == PipelineNodeStatus.Running) return;
+                if (vm.Status != PipelineNodeStatus.Idle) return;
 
                 TimeSpan current = TimeSpan.FromDays(vm.Days) + TimeSpan.FromHours(vm.Hours) + TimeSpan.FromMinutes(vm.Minutes) + TimeSpan.FromSeconds(vm.Seconds);
                 TimeSpan delta = TimeSpan.FromDays(dD) + TimeSpan.FromHours(dH) + TimeSpan.FromMinutes(dM) + TimeSpan.FromSeconds(dS);
@@ -669,6 +769,7 @@ namespace Tymra.UI
         {
             if (sender is Button btn && btn.Tag is Guid id && FindVm(id) is PipelineNodeViewModel vm)
             {
+                if (vm.Status != PipelineNodeStatus.Idle) { CloseParentFlyout(btn); return; }
                 vm.Days = Math.Clamp(vm.Days, 0, 999);
                 CommitDuration(vm);
                 CloseParentFlyout(btn);
@@ -679,6 +780,7 @@ namespace Tymra.UI
         {
             if (sender is Button btn && btn.Tag is Guid id && FindVm(id) is PipelineNodeViewModel vm)
             {
+                if (vm.Status != PipelineNodeStatus.Idle) { CloseParentFlyout(btn); return; }
                 vm.Hours = Math.Clamp(vm.Hours, 0, 23);
                 CommitDuration(vm);
                 CloseParentFlyout(btn);
@@ -689,6 +791,7 @@ namespace Tymra.UI
         {
             if (sender is Button btn && btn.Tag is Guid id && FindVm(id) is PipelineNodeViewModel vm)
             {
+                if (vm.Status != PipelineNodeStatus.Idle) { CloseParentFlyout(btn); return; }
                 vm.Minutes = Math.Clamp(vm.Minutes, 0, 59);
                 CommitDuration(vm);
                 CloseParentFlyout(btn);
@@ -699,6 +802,7 @@ namespace Tymra.UI
         {
             if (sender is Button btn && btn.Tag is Guid id && FindVm(id) is PipelineNodeViewModel vm)
             {
+                if (vm.Status != PipelineNodeStatus.Idle) { CloseParentFlyout(btn); return; }
                 vm.Seconds = Math.Clamp(vm.Seconds, 0, 59);
                 CommitDuration(vm);
                 CloseParentFlyout(btn);
@@ -709,9 +813,16 @@ namespace Tymra.UI
         {
             if (e.Key == Windows.System.VirtualKey.Enter && sender is TextBox tb && tb.DataContext is PipelineNodeViewModel vm)
             {
+                if (vm.Status != PipelineNodeStatus.Idle)
+                {
+                    CloseParentFlyout(tb);
+                    return;
+                }
+
+                string? field = tb.Tag?.ToString();
                 if (int.TryParse(tb.Text?.Trim(), out int parsed))
                 {
-                    switch (tb.Tag?.ToString())
+                    switch (field)
                     {
                         case "Days": vm.Days = Math.Clamp(parsed, 0, 999); break;
                         case "Hours": vm.Hours = Math.Clamp(parsed, 0, 23); break;
@@ -719,6 +830,17 @@ namespace Tymra.UI
                         case "Seconds": vm.Seconds = Math.Clamp(parsed, 0, 59); break;
                     }
                 }
+
+                // Write clamped value back BEFORE closing flyout so LostFocus never pushes unclamped text back.
+                tb.Text = field switch
+                {
+                    "Days" => vm.Days.ToString(),
+                    "Hours" => vm.Hours.ToString(),
+                    "Minutes" => vm.Minutes.ToString(),
+                    "Seconds" => vm.Seconds.ToString(),
+                    _ => tb.Text
+                };
+
                 CommitDuration(vm);
                 CloseParentFlyout(tb);
             }
@@ -732,7 +854,7 @@ namespace Tymra.UI
         {
             if (sender is Button btn && btn.Tag is Guid id && FindVm(id) is PipelineNodeViewModel vm)
             {
-                if (vm.Status == PipelineNodeStatus.Running) return;
+                if (vm.Status != PipelineNodeStatus.Idle) return;
                 vm.Days = 0; vm.Hours = 0; vm.Minutes = 0; vm.Seconds = 0;
                 CommitDuration(vm);
             }
@@ -744,9 +866,24 @@ namespace Tymra.UI
         {
             vm.NotifyDigitChanges();
             TimeSpan duration = TimeSpan.FromDays(vm.Days) + TimeSpan.FromHours(vm.Hours) + TimeSpan.FromMinutes(vm.Minutes) + TimeSpan.FromSeconds(vm.Seconds);
+            if (duration > TimeSpan.FromDays(999)) duration = TimeSpan.FromDays(999);
+
+            if (vm.Status == PipelineNodeStatus.Completed)
+            {
+                StickyAlarmService.ClearRingingItem(vm.Id);
+                MainWindow.Current?.NotifiedCompletedPipelineNodes.Remove(vm.Id);
+            }
 
             var engine = MainWindow.Current?.PipelineEngine;
             engine?.SetDuration(vm.Id, duration);
+
+            var updated = engine?.GetNode(vm.Id);
+            if (updated != null)
+            {
+                vm.Status = updated.Status;
+                vm.ProgressPercentage = updated.ProgressPercentage;
+                UpdateVmStatus(vm, updated);
+            }
 
             PersistNodeToDb(vm.Id);
         }
@@ -765,33 +902,90 @@ namespace Tymra.UI
             }
         }
 
+        private void PersistNodeAndDownstream(Guid id)
+        {
+            var engine = MainWindow.Current?.PipelineEngine;
+            if (engine == null) return;
+
+            var visited = new HashSet<Guid>();
+            var queue = new Queue<Guid>();
+            queue.Enqueue(id);
+
+            while (queue.Count > 0)
+            {
+                Guid currentId = queue.Dequeue();
+                if (!visited.Add(currentId)) continue;
+
+                var node = engine.GetNode(currentId);
+                if (node == null) continue;
+
+                if (currentId == id || node.Status == PipelineNodeStatus.Running || node.Status == PipelineNodeStatus.Completed)
+                {
+                    PersistNodeToDb(currentId);
+                    foreach (var targetId in node.TargetNodeIds)
+                    {
+                        queue.Enqueue(targetId);
+                    }
+                }
+            }
+        }
+
         // Connection Management
         private async void ConnectNodeComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
-            if (sender is ComboBox cb && cb.Tag is Guid sourceId && cb.SelectedValue is Guid targetId)
+            if (_isSyncing) return;
+            try
             {
-                var engine = MainWindow.Current?.PipelineEngine;
-                var repo = MainWindow.Current?.PipelineRepository;
-                if (engine == null || repo == null) return;
+                if (sender is ComboBox cb && cb.Tag is Guid sourceId && cb.SelectedValue is Guid targetId)
+                {
+                    var engine = MainWindow.Current?.PipelineEngine;
+                    var repo = MainWindow.Current?.PipelineRepository;
+                    if (engine == null || repo == null) return;
 
-                if (engine.ConnectNodes(sourceId, targetId))
-                {
-                    repo.SaveConnection(sourceId, targetId);
-                    RefreshDropdownsAndConnections();
-                    DrawCables();
-                }
-                else
-                {
-                    cb.SelectedIndex = -1;
-                    var dialog = new ContentDialog
+                    if (engine.ConnectNodes(sourceId, targetId))
                     {
-                        Title = "Cannot Create Connection",
-                        Content = "Connecting these steps would create a circular loop in the pipeline.",
-                        CloseButtonText = "OK",
-                        XamlRoot = this.XamlRoot
-                    };
-                    await dialog.ShowAsync();
+                        repo.SaveConnection(sourceId, targetId);
+                        RefreshDropdownsAndConnections();
+                        DrawCables();
+                    }
+                    else
+                    {
+                        bool prevSyncing = _isSyncing;
+                        _isSyncing = true;
+                        try
+                        {
+                            cb.SelectedIndex = -1;
+                        }
+                        finally
+                        {
+                            _isSyncing = prevSyncing;
+                        }
+
+                        if (!_isDialogOpen && this.XamlRoot != null)
+                        {
+                            _isDialogOpen = true;
+                            try
+                            {
+                                var dialog = new ContentDialog
+                                {
+                                    Title = "Cannot Create Connection",
+                                    Content = "Connecting these steps would create a circular loop in the pipeline.",
+                                    CloseButtonText = "OK",
+                                    XamlRoot = this.XamlRoot
+                                };
+                                await dialog.ShowAsync();
+                            }
+                            finally
+                            {
+                                _isDialogOpen = false;
+                            }
+                        }
+                    }
                 }
+            }
+            catch (Exception ex)
+            {
+                AppLogger.LogError("PIPELINE_CONNECT", $"Failed to connect pipeline nodes: {ex.Message}");
             }
         }
 
@@ -816,27 +1010,48 @@ namespace Tymra.UI
         // Automation Script Picker & Executor with Intelligent PATH & System32 Resolution
         private async void BrowseExecutable_Click(object sender, RoutedEventArgs e)
         {
-            if (sender is Button btn && btn.Tag is Guid id && FindVm(id) is PipelineNodeViewModel vm)
+            try
             {
-                if (MainWindow.Current == null) return;
-
-                var picker = new FileOpenPicker();
-                IntPtr hwnd = WindowNative.GetWindowHandle(MainWindow.Current);
-                InitializeWithWindow.Initialize(picker, hwnd);
-
-                picker.SuggestedStartLocation = PickerLocationId.DocumentsLibrary;
-                picker.FileTypeFilter.Add(".exe");
-                picker.FileTypeFilter.Add(".bat");
-                picker.FileTypeFilter.Add(".cmd");
-                picker.FileTypeFilter.Add(".py");
-                picker.FileTypeFilter.Add(".ps1");
-                picker.FileTypeFilter.Add("*");
-
-                var file = await picker.PickSingleFileAsync();
-                if (file != null)
+                if (sender is Button btn && btn.Tag is Guid id && FindVm(id) is PipelineNodeViewModel vm)
                 {
-                    vm.ExecutablePath = file.Path;
+                    if (MainWindow.Current == null) return;
+
+                    var picker = new FileOpenPicker();
+                    IntPtr hwnd = WindowNative.GetWindowHandle(MainWindow.Current);
+                    InitializeWithWindow.Initialize(picker, hwnd);
+
+                    picker.SuggestedStartLocation = PickerLocationId.DocumentsLibrary;
+                    picker.FileTypeFilter.Add(".exe");
+                    picker.FileTypeFilter.Add(".bat");
+                    picker.FileTypeFilter.Add(".cmd");
+                    picker.FileTypeFilter.Add(".py");
+                    picker.FileTypeFilter.Add(".ps1");
+                    picker.FileTypeFilter.Add("*");
+
+                    var file = await picker.PickSingleFileAsync();
+                    if (file != null)
+                    {
+                        vm.ExecutablePath = file.Path;
+                        var engine = MainWindow.Current?.PipelineEngine;
+                        engine?.SetAutomation(id, vm.ExecutablePath, vm.ExecutableArgs);
+                        PersistNodeToDb(id);
+                    }
                 }
+            }
+            catch (Exception ex)
+            {
+                AppLogger.LogError("PIPELINE_BROWSE", $"Failed to browse automation file: {ex.Message}");
+            }
+        }
+
+        private void AutomationField_LostFocus(object sender, RoutedEventArgs e)
+        {
+            if (_isSyncing) return;
+            if (sender is TextBox tb && tb.Tag is Guid id && FindVm(id) is PipelineNodeViewModel vm)
+            {
+                var engine = MainWindow.Current?.PipelineEngine;
+                engine?.SetAutomation(id, vm.ExecutablePath, vm.ExecutableArgs);
+                PersistNodeToDb(id);
             }
         }
 
@@ -867,22 +1082,27 @@ namespace Tymra.UI
 
         public static void ExecuteAutomationScript(string path, string args)
         {
+            string trimmed = (path ?? "").Trim().Trim('"').Trim();
             try
             {
-                string trimmed = path.Trim();
                 if (string.IsNullOrWhiteSpace(trimmed)) return;
 
-                string resolvedPath = ResolveExecutablePath(trimmed);
+                string resolvedPath = ResolveExecutablePath(trimmed).Trim().Trim('"').Trim();
+                string escapedPath = resolvedPath.Replace("\"", "\\\"");
+                string safeArgs = (args ?? "").Replace("\r", " ").Replace("\n", " ").Trim();
                 string? dir = Path.GetDirectoryName(resolvedPath);
-                string workingDir = !string.IsNullOrWhiteSpace(dir) ? dir : Environment.SystemDirectory;
+                string workingDir = !string.IsNullOrWhiteSpace(dir) && Directory.Exists(dir) ? dir : Environment.SystemDirectory;
 
                 ProcessStartInfo startInfo;
                 if (resolvedPath.EndsWith(".ps1", StringComparison.OrdinalIgnoreCase))
                 {
+                    string psEscapedArgs = safeArgs.Replace("\"", "\\\"");
                     startInfo = new ProcessStartInfo
                     {
                         FileName = "powershell.exe",
-                        Arguments = $"-NoProfile -ExecutionPolicy Bypass -File \"{resolvedPath}\" {args ?? ""}",
+                        Arguments = string.IsNullOrEmpty(psEscapedArgs)
+                            ? $"-NoProfile -ExecutionPolicy Bypass -File \"{escapedPath}\""
+                            : $"-NoProfile -ExecutionPolicy Bypass -File \"{escapedPath}\" {psEscapedArgs}",
                         UseShellExecute = true,
                         WorkingDirectory = workingDir,
                         CreateNoWindow = false
@@ -893,7 +1113,9 @@ namespace Tymra.UI
                     startInfo = new ProcessStartInfo
                     {
                         FileName = ResolveExecutablePath("python"),
-                        Arguments = $"\"{resolvedPath}\" {args ?? ""}",
+                        Arguments = string.IsNullOrEmpty(safeArgs)
+                            ? $"\"{escapedPath}\""
+                            : $"\"{escapedPath}\" {safeArgs}",
                         UseShellExecute = true,
                         WorkingDirectory = workingDir,
                         CreateNoWindow = false
@@ -904,20 +1126,25 @@ namespace Tymra.UI
                     startInfo = new ProcessStartInfo
                     {
                         FileName = resolvedPath,
-                        Arguments = args ?? "",
+                        Arguments = safeArgs,
                         UseShellExecute = true,
                         WorkingDirectory = workingDir,
                         CreateNoWindow = false
                     };
                 }
 
-                Process.Start(startInfo);
-                AppLogger.LogInfo("PIPELINE_EXEC", $"Launched automation: '{resolvedPath}' args='{args ?? ""}'");
+                using var proc = Process.Start(startInfo);
+                AppLogger.LogInfo("PIPELINE_EXEC", $"Launched automation: '{resolvedPath}' args='{safeArgs}'");
             }
             catch (Exception ex)
             {
+                string displayName;
+                try { displayName = Path.GetFileName(trimmed); }
+                catch { displayName = trimmed; }
+                if (string.IsNullOrWhiteSpace(displayName)) displayName = "script";
+
                 AppLogger.LogError("PIPELINE_EXEC", $"Automation script failed for '{path}': {ex.Message}");
-                NotificationService.SendTimerToast("⚠️ Automation Failed", $"Could not launch '{Path.GetFileName(path)}': {ex.Message}");
+                NotificationService.SendTimerToast("⚠️ Automation Failed", $"Could not launch '{displayName}': {ex.Message}");
             }
         }
 
@@ -972,9 +1199,11 @@ namespace Tymra.UI
                 var node = engine?.GetNode(id);
                 if (engine == null || node == null) return;
 
+                if (node.Status == PipelineNodeStatus.Completed) return;
+
                 if (node.Status != PipelineNodeStatus.Running)
                 {
-                    if (node.RemainingDuration <= TimeSpan.Zero && node.Status != PipelineNodeStatus.Completed)
+                    if (node.RemainingDuration <= TimeSpan.Zero)
                     {
                         var zeroVm = FindVm(id);
                         if (zeroVm != null)
@@ -985,13 +1214,14 @@ namespace Tymra.UI
                         return;
                     }
                     engine.StartNode(id);
+                    PersistNodeToDb(id);
                 }
                 else
                 {
                     engine.PauseNode(id);
+                    PersistNodeAndDownstream(id);
                 }
 
-                PersistNodeToDb(id);
                 DrawCables();
             }
         }
@@ -1015,7 +1245,7 @@ namespace Tymra.UI
             {
                 var engine = MainWindow.Current?.PipelineEngine;
                 engine?.CompleteStepEarly(id);
-                PersistNodeToDb(id);
+                PersistNodeAndDownstream(id);
                 DrawCables();
             }
         }
@@ -1075,8 +1305,12 @@ namespace Tymra.UI
             if (engine == null || repo == null) return;
 
             int count = engine.GetAllNodes().Count + 1;
-            double posX = 100 + ((count - 1) % 3) * 420;
-            double posY = 120 + ((count - 1) / 3) * 480;
+            int index = count - 1;
+            int col = index % 8;
+            int row = (index / 8) % 5;
+            int layer = index / 40;
+            double posX = Math.Clamp(100 + col * 420 + (layer % 4) * 30, MinNodeMargin, MaxNodeX);
+            double posY = Math.Clamp(120 + row * 480 + (layer % 4) * 30, MinNodeMargin, MaxNodeY);
 
             Guid id = engine.CreateNode($"Step {count}", TimeSpan.FromMinutes(5), posX, posY, "Alert_01");
             var item = engine.GetNode(id);

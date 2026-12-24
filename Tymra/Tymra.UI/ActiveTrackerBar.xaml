@@ -31,7 +31,8 @@
                      BorderThickness="0" 
                      Background="Transparent" 
                      VerticalAlignment="Center"
-                     KeyDown="TaskDescriptionInput_KeyDown"/>
+                     KeyDown="TaskDescriptionInput_KeyDown"
+                     LostFocus="TaskDescriptionInput_LostFocus"/>
 
             <!-- 1: Project Picker Dropdown with Color Dot -->
             <ComboBox x:Name="ProjectComboBox" 
@@ -55,6 +56,7 @@
             <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
                 <ToggleButton x:Name="BillableToggle" 
                               IsChecked="True" 
+                              Click="BillableToggle_Click"
                               ToolTipService.ToolTip="Toggle Billable Rate ($)" 
                               Width="34" 
                               Height="34" 

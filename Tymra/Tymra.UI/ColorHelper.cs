@@ -12,6 +12,19 @@ public static class ColorHelper
         }
 
         string clean = hex.Trim().TrimStart('#');
+        if (clean.Length is not (6 or 8))
+        {
+            return Windows.UI.Color.FromArgb(255, defaultR, defaultG, defaultB);
+        }
+
+        foreach (char c in clean)
+        {
+            if (!char.IsAsciiHexDigit(c))
+            {
+                return Windows.UI.Color.FromArgb(255, defaultR, defaultG, defaultB);
+            }
+        }
+
         try
         {
             if (clean.Length == 6)
@@ -30,7 +43,7 @@ public static class ColorHelper
                 return Windows.UI.Color.FromArgb(a, r, g, b);
             }
         }
-        catch (FormatException)
+        catch (Exception)
         {
             // Fall through to default color
         }

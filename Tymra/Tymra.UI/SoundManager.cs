@@ -8,7 +8,10 @@ namespace Tymra.UI;
 
 public static class SoundManager
 {
-    private static readonly MediaPlayer Player = new();
+    private static readonly object SyncLock = new();
+    private static MediaPlayer? _player;
+    private static MediaSource? _currentSource;
+    private static bool _isDisposed;
 
     public static IReadOnlyList<string> GetAvailableSounds()
     {
@@ -40,26 +43,54 @@ public static class SoundManager
             string soundsDir = Path.Combine(AppContext.BaseDirectory, "Assets", "Sounds");
             string path = Path.Combine(soundsDir, $"{safeName}.mp3");
 
-            if (File.Exists(path))
+            if (!File.Exists(path)) return;
+
+            lock (SyncLock)
             {
-                Player.Source = MediaSource.CreateFromUri(new Uri(path));
-                Player.Play();
+                if (_isDisposed) return;
+
+                _player ??= new MediaPlayer();
+                var oldSource = _currentSource;
+                var newSource = MediaSource.CreateFromUri(new Uri(path));
+                _currentSource = newSource;
+                _player.Source = newSource;
+                _player.Play();
+
+                if (oldSource != null)
+                {
+                    try { oldSource.Dispose(); } catch { }
+                }
             }
         }
-        catch
+        catch (Exception ex)
         {
-            // System audio fallback
+            AppLogger.LogWarning("SOUND", $"PlaySound failed: {ex.Message}");
         }
     }
 
     public static void Dispose()
     {
-        try
+        lock (SyncLock)
         {
-            Player.Pause();
-            Player.Source = null;
-            Player.Dispose();
+            _isDisposed = true;
+            try
+            {
+                if (_player != null)
+                {
+                    _player.Pause();
+                    _player.Source = null;
+                    _player.Dispose();
+                    _player = null;
+                }
+            }
+            catch { }
+
+            try
+            {
+                _currentSource?.Dispose();
+                _currentSource = null;
+            }
+            catch { }
         }
-        catch { }
     }
 }

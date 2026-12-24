@@ -9,7 +9,7 @@
 		<RuntimeIdentifiers>win-x86;win-x64;win-arm64</RuntimeIdentifiers>
 		<UseWinUI>true</UseWinUI>
 		<EnableMsixTooling>true</EnableMsixTooling>
-		<WindowsPackageType>MSIX</WindowsPackageType>
+		<WindowsPackageType Condition="'$(WindowsPackageType)' == ''">MSIX</WindowsPackageType>
 		<AppxPackageSigningEnabled>false</AppxPackageSigningEnabled>
 		<Nullable>enable</Nullable>
 		<ImplicitUsings>enable</ImplicitUsings>
@@ -29,6 +29,8 @@
 
 	<!-- Clean asset copy rules using wildcards -->
 	<ItemGroup>
+		<Content Remove="Assets\StoreLogo.backup.png;Assets\TymraLogo.png" />
+		<None Include="Assets\StoreLogo.backup.png;Assets\TymraLogo.png" />
 		<Content Update="Assets\**\*.*">
 			<CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
 		</Content>

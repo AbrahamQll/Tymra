@@ -111,8 +111,9 @@
                                                        HorizontalAlignment="Center"/>
                                         </StackPanel>
 
-                                        <!-- 3. Stepper Pods with RepeatButton (Shown ONLY when Ready/Paused) -->
-                                        <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Orientation="Horizontal" Spacing="4" Visibility="{Binding StepperVisibility}">
+                                        <!-- 3. Stepper Pods with RepeatButton (Shown ONLY when Ready) -->
+                                        <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="6" Visibility="{Binding StepperVisibility}">
+                                            <StackPanel HorizontalAlignment="Center" Orientation="Horizontal" Spacing="4">
 
                                             <!-- Days Pod -->
                                             <StackPanel Width="36" Spacing="2">
@@ -217,11 +218,19 @@
                                                     <FontIcon Glyph="&#xE70D;" FontSize="9"/>
                                                 </RepeatButton>
                                             </StackPanel>
+                                            </StackPanel>
+
+                                            <TextBlock Text="{Binding ValidationHintText}"
+                                                       Visibility="{Binding ValidationHintVisibility}"
+                                                       FontSize="11"
+                                                       FontWeight="SemiBold"
+                                                       Foreground="#FFB900"
+                                                       HorizontalAlignment="Center"/>
                                         </StackPanel>
                                     </Grid>
 
-                                    <!-- 1-Tap Quick Adjust Chips -->
-                                    <StackPanel Grid.Row="2" Orientation="Horizontal" Spacing="4" HorizontalAlignment="Center">
+                                    <!-- 1-Tap Quick Adjust Chips (Only visible when Ready) -->
+                                    <StackPanel Grid.Row="2" Orientation="Horizontal" Spacing="4" HorizontalAlignment="Center" Visibility="{Binding StepperVisibility}">
                                         <Button Tag="{Binding Id}" Click="QuickAdd1m_Click" Content="+1m" FontSize="11" Padding="6,2" CornerRadius="10"/>
                                         <Button Tag="{Binding Id}" Click="QuickAdd5m_Click" Content="+5m" FontSize="11" Padding="6,2" CornerRadius="10"/>
                                         <Button Tag="{Binding Id}" Click="QuickAdd15m_Click" Content="+15m" FontSize="11" Padding="6,2" CornerRadius="10"/>

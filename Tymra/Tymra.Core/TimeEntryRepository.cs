@@ -1,4 +1,5 @@
-﻿using System.Collections.Generic;
+﻿using System;
+using System.Collections.Generic;
 using Microsoft.Data.Sqlite;
 
 namespace Tymra.Core;
@@ -19,23 +20,52 @@ public class TimeEntryRepository
 
     public long Create(TimeEntry entry)
     {
+        ArgumentNullException.ThrowIfNull(entry);
+
         using var connection = DatabaseInitializer.OpenConnection(_connectionString);
+        using var transaction = connection.BeginTransaction();
 
-        using var cmd = connection.CreateCommand();
-        cmd.CommandText = """
-            INSERT INTO TimeEntries (ProjectName, TaskName, StartTimestampUnix, EndTimestampUnix, HourlyRate, IsBillable)
-            VALUES (@projectName, @taskName, @startTimestampUnix, @endTimestampUnix, @hourlyRate, @isBillable);
-            SELECT last_insert_rowid();
-            """;
+        long? endUnix = entry.EndTimestampUnix.HasValue
+            ? Math.Max(entry.StartTimestampUnix, entry.EndTimestampUnix.Value)
+            : null;
 
-        cmd.Parameters.AddWithValue("@projectName", entry.ProjectName);
-        cmd.Parameters.AddWithValue("@taskName", entry.TaskName);
-        cmd.Parameters.AddWithValue("@startTimestampUnix", entry.StartTimestampUnix);
-        cmd.Parameters.AddWithValue("@endTimestampUnix", (object?)entry.EndTimestampUnix ?? System.DBNull.Value);
-        cmd.Parameters.AddWithValue("@hourlyRate", entry.HourlyRate);
-        cmd.Parameters.AddWithValue("@isBillable", entry.IsBillable ? 1 : 0);
+        // Enforce single-active-entry invariant consistent with WorkTrackingRepository
+        if (!endUnix.HasValue)
+        {
+            long closeNow = Math.Max(entry.StartTimestampUnix, DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+            using var stopCmd = connection.CreateCommand();
+            stopCmd.Transaction = transaction;
+            stopCmd.CommandText = """
+                UPDATE TimeEntries
+                SET EndTimestampUnix = MAX(StartTimestampUnix, @closeNow)
+                WHERE EndTimestampUnix IS NULL;
+                """;
+            stopCmd.Parameters.AddWithValue("@closeNow", closeNow);
+            stopCmd.ExecuteNonQuery();
+        }
 
-        return (long)cmd.ExecuteScalar()!;
+        long newId;
+        using (var cmd = connection.CreateCommand())
+        {
+            cmd.Transaction = transaction;
+            cmd.CommandText = """
+                INSERT INTO TimeEntries (ProjectName, TaskName, StartTimestampUnix, EndTimestampUnix, HourlyRate, IsBillable)
+                VALUES (@projectName, @taskName, @startTimestampUnix, @endTimestampUnix, @hourlyRate, @isBillable);
+                SELECT last_insert_rowid();
+                """;
+
+            cmd.Parameters.AddWithValue("@projectName", entry.ProjectName ?? "");
+            cmd.Parameters.AddWithValue("@taskName", entry.TaskName ?? "");
+            cmd.Parameters.AddWithValue("@startTimestampUnix", entry.StartTimestampUnix);
+            cmd.Parameters.AddWithValue("@endTimestampUnix", (object?)endUnix ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("@hourlyRate", double.IsFinite(entry.HourlyRate) ? entry.HourlyRate : 0.0);
+            cmd.Parameters.AddWithValue("@isBillable", entry.IsBillable ? 1 : 0);
+
+            newId = (long)cmd.ExecuteScalar()!;
+        }
+
+        transaction.Commit();
+        return newId;
     }
 
     public void StopTimer(long id, long endTimestampUnix)
@@ -44,8 +74,8 @@ public class TimeEntryRepository
 
         using var cmd = connection.CreateCommand();
         cmd.CommandText = """
-            UPDATE TimeEntries 
-            SET EndTimestampUnix = @endTimestampUnix 
+            UPDATE TimeEntries
+            SET EndTimestampUnix = MAX(StartTimestampUnix, @endTimestampUnix)
             WHERE Id = @id AND EndTimestampUnix IS NULL;
             """;
 
@@ -63,7 +93,7 @@ public class TimeEntryRepository
         cmd.CommandText = """
             SELECT Id, ProjectName, TaskName, StartTimestampUnix, EndTimestampUnix, HourlyRate, IsBillable
             FROM TimeEntries
-            WHERE StartTimestampUnix >= @startUnix AND StartTimestampUnix <= @endUnix
+            WHERE StartTimestampUnix <= @endUnix AND (EndTimestampUnix IS NULL OR EndTimestampUnix >= @startUnix)
             ORDER BY StartTimestampUnix DESC;
             """;
 
@@ -77,8 +107,8 @@ public class TimeEntryRepository
         {
             entries.Add(new TimeEntry(
                 Id: reader.GetInt64(0),
-                ProjectName: reader.GetString(1),
-                TaskName: reader.GetString(2),
+                ProjectName: reader.IsDBNull(1) ? "" : reader.GetString(1),
+                TaskName: reader.IsDBNull(2) ? "" : reader.GetString(2),
                 StartTimestampUnix: reader.GetInt64(3),
                 EndTimestampUnix: reader.IsDBNull(4) ? null : reader.GetInt64(4),
                 HourlyRate: reader.GetDouble(5),

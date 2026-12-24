@@ -24,7 +24,7 @@ public class MultiStopwatchEngine
         public ManagedStopwatch(Guid id, string name)
         {
             Id = id;
-            Name = string.IsNullOrWhiteSpace(name) ? "Stopwatch" : name;
+            Name = string.IsNullOrWhiteSpace(name) ? "Stopwatch" : name.Trim();
         }
     }
 
@@ -42,11 +42,22 @@ public class MultiStopwatchEngine
         }
     }
 
-    public void RestoreStopwatchSession(Guid id, string name, TimeSpan totalElapsed, bool isRunning, List<LapEntry> laps)
+    public void RestoreStopwatchSession(Guid id, string name, TimeSpan totalElapsed, bool isRunning, List<LapEntry>? laps, IReadOnlyDictionary<string, string>? metadata = null)
     {
         lock (_lock)
         {
             var sw = new ManagedStopwatch(id, name);
+            if (metadata != null)
+            {
+                foreach (var kvp in metadata)
+                {
+                    if (!string.IsNullOrWhiteSpace(kvp.Key))
+                    {
+                        sw.Metadata[kvp.Key.Trim()] = kvp.Value ?? "";
+                    }
+                }
+            }
+
             sw.Engine.RestoreState(totalElapsed, isRunning, laps);
             _instances[id] = sw;
         }
@@ -144,7 +155,7 @@ public class MultiStopwatchEngine
     {
         lock (_lock)
         {
-            var list = new List<StopwatchSessionItem>();
+            var list = new List<StopwatchSessionItem>(_instances.Count);
             foreach (var sw in _instances.Values)
             {
                 list.Add(ToItem(sw));
@@ -164,4 +175,4 @@ public class MultiStopwatchEngine
             Laps: sw.Engine.GetLaps()
         );
     }
-}
+}

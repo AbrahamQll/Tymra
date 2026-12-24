@@ -20,6 +20,8 @@ public class AlarmPersistenceRepository
 
     public void SaveAlarm(AlarmItem alarm)
     {
+        ArgumentNullException.ThrowIfNull(alarm);
+
         using var connection = DatabaseInitializer.OpenConnection(_connectionString);
 
         using var cmd = connection.CreateCommand();
@@ -41,7 +43,7 @@ public class AlarmPersistenceRepository
             : null;
 
         cmd.Parameters.AddWithValue("@id", alarm.Id.ToString());
-        cmd.Parameters.AddWithValue("@title", alarm.Title);
+        cmd.Parameters.AddWithValue("@title", string.IsNullOrWhiteSpace(alarm.Title) ? "Alarm" : alarm.Title);
         cmd.Parameters.AddWithValue("@timeTicks", alarm.TimeOfDay.Ticks);
         cmd.Parameters.AddWithValue("@days", (int)alarm.Days);
         cmd.Parameters.AddWithValue("@sound", string.IsNullOrWhiteSpace(alarm.SoundName) ? "Alert_01" : alarm.SoundName);
@@ -56,8 +58,10 @@ public class AlarmPersistenceRepository
     {
         using var connection = DatabaseInitializer.OpenConnection(_connectionString);
 
+        // Clear TargetOccurrenceUnix on toggle so disabling removes any target and
+        // re-enabling recalculates the next future occurrence rather than resurrecting a past timestamp.
         using var cmd = connection.CreateCommand();
-        cmd.CommandText = "UPDATE Alarms SET IsEnabled = @enabled WHERE Id = @id;";
+        cmd.CommandText = "UPDATE Alarms SET IsEnabled = @enabled, TargetOccurrenceUnix = NULL WHERE Id = @id;";
         cmd.Parameters.AddWithValue("@id", id.ToString());
         cmd.Parameters.AddWithValue("@enabled", isEnabled ? 1 : 0);
 
@@ -80,6 +84,8 @@ public class AlarmPersistenceRepository
         using var connection = DatabaseInitializer.OpenConnection(_connectionString);
 
         var list = new List<AlarmItem>();
+        long minUnix = DateTimeOffset.MinValue.ToUnixTimeSeconds();
+        long maxUnix = DateTimeOffset.MaxValue.ToUnixTimeSeconds();
 
         using var cmd = connection.CreateCommand();
         cmd.CommandText = "SELECT Id, Title, TimeOfDayTicks, Days, SoundName, IsEnabled, SnoozeMinutes, TargetOccurrenceUnix FROM Alarms;";
@@ -87,11 +93,22 @@ public class AlarmPersistenceRepository
 
         while (reader.Read())
         {
-            Guid id = Guid.Parse(reader.GetString(0));
-            string title = reader.IsDBNull(1) ? "Alarm" : reader.GetString(1);
+            if (reader.IsDBNull(0) || !Guid.TryParse(reader.GetString(0), out Guid id))
+            {
+                continue;
+            }
+
             long ticks = reader.GetInt64(2);
+            if (ticks < 0 || ticks >= TimeSpan.TicksPerDay)
+            {
+                continue;
+            }
+
+            string rawTitle = reader.IsDBNull(1) ? "" : reader.GetString(1);
+            string title = string.IsNullOrWhiteSpace(rawTitle) ? "Alarm" : rawTitle;
             int daysInt = reader.GetInt32(3);
-            string sound = reader.IsDBNull(4) ? "Alert_01" : reader.GetString(4);
+            string rawSound = reader.IsDBNull(4) ? "" : reader.GetString(4);
+            string sound = string.IsNullOrWhiteSpace(rawSound) ? "Alert_01" : rawSound;
             bool isEnabled = reader.GetInt32(5) == 1;
             int snooze = reader.GetInt32(6);
 
@@ -103,7 +120,7 @@ public class AlarmPersistenceRepository
 
             if (isEnabled)
             {
-                if (savedTargetUnix.HasValue)
+                if (savedTargetUnix.HasValue && savedTargetUnix.Value >= minUnix && savedTargetUnix.Value <= maxUnix)
                 {
                     nextOccurrence = DateTimeOffset.FromUnixTimeSeconds(savedTargetUnix.Value).LocalDateTime;
                 }
@@ -112,7 +129,6 @@ public class AlarmPersistenceRepository
                     nextOccurrence = AlarmEngine.CalculateNextOccurrence(timeOfDay, days, DateTime.Now);
                 }
             }
-
 
             list.Add(new AlarmItem(
                 Id: id,

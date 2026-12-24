@@ -24,9 +24,46 @@ namespace Tymra.UI
             set { _title = value; OnPropertyChanged(nameof(Title)); }
         }
 
-        public int Hours { get; set; } = 7;
-        public int Minutes { get; set; } = 0;
-        public int Seconds { get; set; } = 0;
+        private int _hours = 7;
+        public int Hours
+        {
+            get => _hours;
+            set
+            {
+                int clamped = Math.Clamp(value, 0, 23);
+                _hours = clamped;
+                OnPropertyChanged(nameof(Hours));
+                OnPropertyChanged(nameof(HoursDisplay));
+                OnPropertyChanged(nameof(AmPmText));
+            }
+        }
+
+        private int _minutes = 0;
+        public int Minutes
+        {
+            get => _minutes;
+            set
+            {
+                int clamped = Math.Clamp(value, 0, 59);
+                _minutes = clamped;
+                OnPropertyChanged(nameof(Minutes));
+                OnPropertyChanged(nameof(MinutesDisplay));
+            }
+        }
+
+        private int _seconds = 0;
+        public int Seconds
+        {
+            get => _seconds;
+            set
+            {
+                int clamped = Math.Clamp(value, 0, 59);
+                _seconds = clamped;
+                OnPropertyChanged(nameof(Seconds));
+                OnPropertyChanged(nameof(SecondsDisplay));
+            }
+        }
+
         public string SecondsDisplay => $"{Seconds:D2}";
         public string HoursDisplay => $"{Hours:D2}";
         public string MinutesDisplay => $"{Minutes:D2}";
@@ -142,6 +179,9 @@ namespace Tymra.UI
 
         public void NotifyDigitChanges()
         {
+            OnPropertyChanged(nameof(Hours));
+            OnPropertyChanged(nameof(Minutes));
+            OnPropertyChanged(nameof(Seconds));
             OnPropertyChanged(nameof(HoursDisplay));
             OnPropertyChanged(nameof(MinutesDisplay));
             OnPropertyChanged(nameof(AmPmText));
@@ -231,6 +271,21 @@ namespace Tymra.UI
                     vm.IsRinging = false;
                     if (updated != null)
                     {
+                        // Persist any metadata edits (Title/Sound/Snooze) made while the alarm was ringing
+                        string desiredTitle = string.IsNullOrWhiteSpace(vm.Title) ? updated.Title : vm.Title.Trim();
+                        string desiredSound = string.IsNullOrWhiteSpace(vm.SelectedSound) ? updated.SoundName : vm.SelectedSound.Trim();
+                        int desiredSnooze = vm.SnoozeMinutes > 0 ? vm.SnoozeMinutes : updated.SnoozeMinutes;
+                        if (engine != null &&
+                            (!string.Equals(updated.Title, desiredTitle, StringComparison.Ordinal) ||
+                             !string.Equals(updated.SoundName, desiredSound, StringComparison.Ordinal) ||
+                             updated.SnoozeMinutes != desiredSnooze))
+                        {
+                            var patched = updated with { Title = desiredTitle, SoundName = desiredSound, SnoozeMinutes = desiredSnooze };
+                            engine.RestoreAlarm(patched);
+                            updated = engine.GetAlarm(id) ?? patched;
+                            _repository?.SaveAlarm(updated);
+                        }
+
                         vm.IsEnabled = updated.IsEnabled;
                         UpdateVmTimeUntil(vm, updated.NextOccurrence);
                     }
@@ -281,7 +336,11 @@ namespace Tymra.UI
             var settings = MainWindow.Current?.SettingsRepository;
             string isInitialized = settings?.GetSetting("Alarm_Initialized", "false") ?? "false";
 
-            if (alarms.Count == 0 && isInitialized == "false")
+            if (alarms.Count > 0 && isInitialized == "false")
+            {
+                settings?.SetSetting("Alarm_Initialized", "true");
+            }
+            else if (alarms.Count == 0 && isInitialized == "false")
             {
                 Guid id = engine.CreateAlarm("Morning Workout", new TimeOnly(7, 0), AlarmDays.Weekdays, "Alert_01", 10);
                 var created = engine.GetAlarm(id);
@@ -393,8 +452,7 @@ namespace Tymra.UI
         private void CommitAlarm(AlarmCardViewModel vm)
         {
             vm.NotifyDigitChanges();
-            var timeOfDay = new TimeOnly(vm.Hours, vm.Minutes, vm.Seconds);
-
+            var timeOfDay = new TimeOnly(Math.Clamp(vm.Hours, 0, 23), Math.Clamp(vm.Minutes, 0, 59), Math.Clamp(vm.Seconds, 0, 59));
 
             var engine = MainWindow.Current?.AlarmEngine;
             engine?.UpdateAlarmDetails(vm.Id, vm.Title, timeOfDay, vm.Days, vm.SelectedSound, vm.SnoozeMinutes);
@@ -411,6 +469,39 @@ namespace Tymra.UI
                 UpdateVmStyles(vm);
                 PersistAlarmToDb(vm);
             }
+        }
+
+        private void CommitMetadataOnly(AlarmCardViewModel vm)
+        {
+            var engine = MainWindow.Current?.AlarmEngine;
+            var current = engine?.GetAlarm(vm.Id);
+            if (engine == null || current == null) return;
+
+            string title = string.IsNullOrWhiteSpace(vm.Title) ? current.Title : vm.Title.Trim();
+            string sound = string.IsNullOrWhiteSpace(vm.SelectedSound) ? current.SoundName : vm.SelectedSound.Trim();
+            int snooze = vm.SnoozeMinutes > 0 ? vm.SnoozeMinutes : current.SnoozeMinutes;
+
+            if (string.Equals(current.Title, title, StringComparison.Ordinal) &&
+                string.Equals(current.SoundName, sound, StringComparison.Ordinal) &&
+                current.SnoozeMinutes == snooze)
+            {
+                return;
+            }
+
+            var updated = current with { Title = title, SoundName = sound, SnoozeMinutes = snooze };
+
+            // If currently ringing, keep engine ringing state intact so editing Snooze/Title/Sound
+            // does not silence the alarm; Snooze/Dismiss will reconcile the engine state.
+            if (current.IsRinging || vm.IsRinging)
+            {
+                _repository?.SaveAlarm(updated);
+                return;
+            }
+
+            // Preserve NextOccurrence (active snooze or explicit Chronos future date) via RestoreAlarm.
+            engine.RestoreAlarm(updated);
+            var persisted = engine.GetAlarm(vm.Id) ?? updated;
+            _repository?.SaveAlarm(persisted);
         }
 
         private void PersistAlarmToDb(AlarmCardViewModel vm)
@@ -434,9 +525,9 @@ namespace Tymra.UI
         {
             if (sender is FrameworkElement fe && fe.Tag is Guid id && FindVm(id) is AlarmCardViewModel vm)
             {
-                vm.Hours = (vm.Hours + dH + 24) % 24;
-                vm.Minutes = (vm.Minutes + dM + 60) % 60;
-                vm.Seconds = (vm.Seconds + dS + 60) % 60;
+                vm.Hours = ((vm.Hours + dH) % 24 + 24) % 24;
+                vm.Minutes = ((vm.Minutes + dM) % 60 + 60) % 60;
+                vm.Seconds = ((vm.Seconds + dS) % 60 + 60) % 60;
                 CommitAlarm(vm);
             }
         }
@@ -451,9 +542,9 @@ namespace Tymra.UI
                 int delta = e.GetCurrentPoint(fe).Properties.MouseWheelDelta;
                 int step = delta > 0 ? 1 : -1;
 
-                vm.Hours = (vm.Hours + (dH * step) + 24) % 24;
-                vm.Minutes = (vm.Minutes + (dM * step) + 60) % 60;
-                vm.Seconds = (vm.Seconds + (dS * step) + 60) % 60;
+                vm.Hours = ((vm.Hours + (dH * step)) % 24 + 24) % 24;
+                vm.Minutes = ((vm.Minutes + (dM * step)) % 60 + 60) % 60;
+                vm.Seconds = ((vm.Seconds + (dS * step)) % 60 + 60) % 60;
 
                 CommitAlarm(vm);
                 e.Handled = true;
@@ -502,15 +593,26 @@ namespace Tymra.UI
         {
             if (e.Key == Windows.System.VirtualKey.Enter && sender is TextBox tb && tb.DataContext is AlarmCardViewModel vm)
             {
+                string? field = tb.Tag?.ToString();
                 if (int.TryParse(tb.Text?.Trim(), out int parsed))
                 {
-                    switch (tb.Tag?.ToString())
+                    switch (field)
                     {
                         case "Hours": vm.Hours = Math.Clamp(parsed, 0, 23); break;
                         case "Minutes": vm.Minutes = Math.Clamp(parsed, 0, 59); break;
                         case "Seconds": vm.Seconds = Math.Clamp(parsed, 0, 59); break;
                     }
                 }
+
+                // Write clamped value back BEFORE closing flyout so LostFocus never pushes unclamped text back.
+                tb.Text = field switch
+                {
+                    "Hours" => vm.Hours.ToString(),
+                    "Minutes" => vm.Minutes.ToString(),
+                    "Seconds" => vm.Seconds.ToString(),
+                    _ => tb.Text
+                };
+
                 CommitAlarm(vm);
                 CloseParentFlyout(tb);
             }
@@ -624,9 +726,9 @@ namespace Tymra.UI
             if (_isSyncing) return;
             if (sender is TextBox tb && tb.Tag is Guid id && FindVm(id) is AlarmCardViewModel vm)
             {
+                var current = MainWindow.Current?.AlarmEngine.GetAlarm(id);
                 if (string.IsNullOrWhiteSpace(tb.Text))
                 {
-                    var current = MainWindow.Current?.AlarmEngine.GetAlarm(id);
                     if (current != null)
                     {
                         vm.Title = current.Title;
@@ -634,7 +736,20 @@ namespace Tymra.UI
                     }
                     return;
                 }
-                CommitAlarm(vm);
+
+                string trimmed = tb.Text.Trim();
+                if (current != null && string.Equals(current.Title, trimmed, StringComparison.Ordinal))
+                {
+                    if (!string.Equals(tb.Text, trimmed, StringComparison.Ordinal))
+                    {
+                        vm.Title = trimmed;
+                        tb.Text = trimmed;
+                    }
+                    return;
+                }
+
+                vm.Title = trimmed;
+                CommitMetadataOnly(vm);
             }
         }
 
@@ -646,7 +761,7 @@ namespace Tymra.UI
                 var current = MainWindow.Current?.AlarmEngine.GetAlarm(id);
                 if (current != null && string.Equals(current.SoundName, soundName, StringComparison.Ordinal)) return;
                 vm.SelectedSound = soundName;
-                CommitAlarm(vm);
+                CommitMetadataOnly(vm);
             }
         }
 
@@ -657,7 +772,7 @@ namespace Tymra.UI
             {
                 var current = MainWindow.Current?.AlarmEngine.GetAlarm(id);
                 if (current != null && current.SnoozeMinutes == vm.SnoozeMinutes) return;
-                CommitAlarm(vm);
+                CommitMetadataOnly(vm);
             }
         }
 
@@ -676,6 +791,18 @@ namespace Tymra.UI
                 var item = engine.GetAlarm(id);
                 if (item != null)
                 {
+                    // Apply any Title/Sound/Snooze metadata edited while ringing without altering snoozed NextOccurrence.
+                    string desiredTitle = string.IsNullOrWhiteSpace(vm.Title) ? item.Title : vm.Title.Trim();
+                    string desiredSound = string.IsNullOrWhiteSpace(vm.SelectedSound) ? item.SoundName : vm.SelectedSound.Trim();
+                    int desiredSnooze = vm.SnoozeMinutes > 0 ? vm.SnoozeMinutes : item.SnoozeMinutes;
+                    if (!string.Equals(item.Title, desiredTitle, StringComparison.Ordinal) ||
+                        !string.Equals(item.SoundName, desiredSound, StringComparison.Ordinal) ||
+                        item.SnoozeMinutes != desiredSnooze)
+                    {
+                        engine.RestoreAlarm(item with { Title = desiredTitle, SoundName = desiredSound, SnoozeMinutes = desiredSnooze });
+                        item = engine.GetAlarm(id) ?? item;
+                    }
+
                     UpdateVmTimeUntil(vm, item.NextOccurrence);
                     UpdateVmStyles(vm);
                     PersistAlarmToDb(vm);

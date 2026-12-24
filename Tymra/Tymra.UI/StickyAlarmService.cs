@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
@@ -13,6 +14,7 @@ namespace Tymra.UI;
 public static class StickyAlarmService
 {
     private static MediaPlayer? _player;
+    private static MediaSource? _currentMediaSource;
     private static string? _currentPlayingSound;
     private static readonly object AudioLock = new();
     private static bool _isInitialized;
@@ -36,7 +38,7 @@ public static class StickyAlarmService
         }
         catch (Exception ex)
         {
-            AppLogger.Log("SERVICE_ERROR", $"Registration error: {ex.Message}");
+            AppLogger.LogError("SERVICE_ERROR", $"Registration error: {ex.Message}");
         }
     }
 
@@ -70,6 +72,9 @@ public static class StickyAlarmService
         try
         {
             var notification = new AppNotificationBuilder()
+                .AddArgument("action", "view")
+                .AddArgument("type", "pipeline")
+                .AddArgument("id", nodeId.ToString())
                 .SetScenario(AppNotificationScenario.Alarm)
                 .MuteAudio()
                 .AddText($"⏰ {title}")
@@ -83,7 +88,7 @@ public static class StickyAlarmService
         }
         catch (Exception ex)
         {
-            AppLogger.Log("TOAST_ERROR", $"Pipeline show error: {ex.Message}");
+            AppLogger.LogError("TOAST_ERROR", $"Pipeline show error: {ex.Message}");
         }
     }
 
@@ -99,11 +104,15 @@ public static class StickyAlarmService
 
         try
         {
+            string formattedTime = timeOfDay.ToString("h:mm:ss tt", CultureInfo.InvariantCulture);
             var notification = new AppNotificationBuilder()
+                .AddArgument("action", "view")
+                .AddArgument("type", "alarm")
+                .AddArgument("id", alarmId.ToString())
                 .SetScenario(AppNotificationScenario.Alarm)
                 .MuteAudio()
                 .AddText($"⏰ Alarm: {title}")
-                .AddText($"Ringing for {timeOfDay:h:mm:ss tt}")
+                .AddText($"Ringing for {formattedTime}")
                 .AddButton(new AppNotificationButton("Dismiss").AddArgument("action", "dismiss").AddArgument("type", "alarm").AddArgument("id", alarmId.ToString()))
                 .AddButton(new AppNotificationButton("View in App").AddArgument("action", "view").AddArgument("type", "alarm").AddArgument("id", alarmId.ToString()))
                 .BuildNotification();
@@ -113,7 +122,7 @@ public static class StickyAlarmService
         }
         catch (Exception ex)
         {
-            AppLogger.Log("TOAST_ERROR", $"Show error: {ex.Message}");
+            AppLogger.LogError("TOAST_ERROR", $"Show error: {ex.Message}");
         }
     }
 
@@ -130,6 +139,9 @@ public static class StickyAlarmService
         try
         {
             var notification = new AppNotificationBuilder()
+                .AddArgument("action", "view")
+                .AddArgument("type", "timer")
+                .AddArgument("id", timerId.ToString())
                 .SetScenario(AppNotificationScenario.Alarm)
                 .MuteAudio()
                 .AddText($"⌛ Timer Finished: {title}")
@@ -144,64 +156,75 @@ public static class StickyAlarmService
         }
         catch (Exception ex)
         {
-            AppLogger.Log("TOAST_ERROR", $"Timer show error: {ex.Message}");
+            AppLogger.LogError("TOAST_ERROR", $"Timer show error: {ex.Message}");
         }
     }
 
     public static void DismissItem(Guid id, string type)
     {
-        AppLogger.Log("DISMISS_ITEM", $"DismissItem called: Type='{type}', Id='{id}'");
-
-        bool noMoreRinging;
-        lock (AudioLock)
+        try
         {
-            _activeRingingItems.Remove(id);
-            noMoreRinging = _activeRingingItems.Count == 0;
-            AppLogger.Log("DISMISS_ITEM", $"Remaining ringing items: {_activeRingingItems.Count}");
-            if (noMoreRinging)
+            AppLogger.Log("DISMISS_ITEM", $"DismissItem called: Type='{type}', Id='{id}'");
+
+            bool noMoreRinging;
+            lock (AudioLock)
             {
-                StopAudioInternal();
+                _activeRingingItems.Remove(id);
+                noMoreRinging = _activeRingingItems.Count == 0;
+                AppLogger.Log("DISMISS_ITEM", $"Remaining ringing items: {_activeRingingItems.Count}");
+                if (noMoreRinging)
+                {
+                    StopAudioInternal();
+                }
+                else
+                {
+                    EnsureAudioPlaying();
+                }
+            }
+            if (noMoreRinging) FlashAppWindow(false);
+
+            var mainWin = MainWindow.Current;
+            if (mainWin != null)
+            {
+                if (string.Equals(type, "alarm", StringComparison.OrdinalIgnoreCase))
+                {
+                    mainWin.AlarmEngine.DismissAlarm(id);
+                    var alarm = mainWin.AlarmEngine.GetAlarm(id);
+                    if (alarm != null) mainWin.AlarmRepository.SaveAlarm(alarm);
+                    AppLogger.Log("DISMISS_ITEM", $"AlarmEngine & AlarmRepository dismissed Id: {id}");
+                }
+                else if (string.Equals(type, "timer", StringComparison.OrdinalIgnoreCase))
+                {
+                    mainWin.CountdownEngine.DismissExpired(id);
+                    var timer = mainWin.CountdownEngine.GetTimer(id);
+                    if (timer != null) mainWin.TimerRepository.SaveTimer(timer, DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+                    AppLogger.Log("DISMISS_ITEM", $"CountdownEngine & TimerRepository dismissed Id: {id}");
+                }
+                else if (string.Equals(type, "pipeline", StringComparison.OrdinalIgnoreCase))
+                {
+                    mainWin.PipelineEngine.ResetNode(id);
+                    var node = mainWin.PipelineEngine.GetNode(id);
+                    if (node != null) mainWin.PipelineRepository.SaveNode(node, DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+                    AppLogger.Log("DISMISS_ITEM", $"PipelineEngine & PipelineRepository reset Id: {id}");
+                }
             }
             else
             {
-                EnsureAudioPlaying();
+                AppLogger.LogWarning("DISMISS_WARNING", "MainWindow.Current is null! Cannot dismiss in engine.");
             }
-        }
-        if (noMoreRinging) FlashAppWindow(false);
 
-        if (MainWindow.Current != null)
-        {
-            if (type == "alarm")
-            {
-                MainWindow.Current.AlarmEngine.DismissAlarm(id);
-                var alarm = MainWindow.Current.AlarmEngine.GetAlarm(id);
-                if (alarm != null) MainWindow.Current.AlarmRepository.SaveAlarm(alarm);
-                AppLogger.Log("DISMISS_ITEM", $"AlarmEngine & AlarmRepository dismissed Id: {id}");
-            }
-            else if (type == "timer")
-            {
-                MainWindow.Current.CountdownEngine.DismissExpired(id);
-                var timer = MainWindow.Current.CountdownEngine.GetTimer(id);
-                if (timer != null) MainWindow.Current.TimerRepository.SaveTimer(timer, DateTimeOffset.UtcNow.ToUnixTimeSeconds());
-                AppLogger.Log("DISMISS_ITEM", $"CountdownEngine & TimerRepository dismissed Id: {id}");
-            }
-            else if (type == "pipeline")
-            {
-                MainWindow.Current.PipelineEngine.ResetNode(id);
-                var node = MainWindow.Current.PipelineEngine.GetNode(id);
-                if (node != null) MainWindow.Current.PipelineRepository.SaveNode(node, DateTimeOffset.UtcNow.ToUnixTimeSeconds());
-                AppLogger.Log("DISMISS_ITEM", $"PipelineEngine & PipelineRepository reset Id: {id}");
-            }
-        }
-        else
-        {
-            AppLogger.Log("DISMISS_WARNING", "MainWindow.Current is null! Cannot dismiss in engine.");
-        }
+            try { OnItemDismissed?.Invoke(type, id); }
+            catch (Exception ex) { AppLogger.LogError("DISMISS_ERROR", $"OnItemDismissed handler error: {ex.Message}"); }
 
-        OnItemDismissed?.Invoke(type, id);
-        if (type == "alarm")
+            if (string.Equals(type, "alarm", StringComparison.OrdinalIgnoreCase))
+            {
+                try { OnAlarmDismissed?.Invoke(); }
+                catch (Exception ex) { AppLogger.LogError("DISMISS_ERROR", $"OnAlarmDismissed handler error: {ex.Message}"); }
+            }
+        }
+        catch (Exception ex)
         {
-            OnAlarmDismissed?.Invoke();
+            AppLogger.LogError("DISMISS_ERROR", $"DismissItem failed: {ex}");
         }
     }
 
@@ -226,35 +249,47 @@ public static class StickyAlarmService
 
     public static void RestartTimer(Guid timerId)
     {
-        AppLogger.Log("RESTART_TIMER", $"RestartTimer called for Id: {timerId}");
-
-        lock (AudioLock)
+        try
         {
-            _activeRingingItems.Remove(timerId);
-            if (_activeRingingItems.Count == 0)
+            AppLogger.Log("RESTART_TIMER", $"RestartTimer called for Id: {timerId}");
+
+            bool noMoreRinging;
+            lock (AudioLock)
             {
-                StopAudioInternal();
+                _activeRingingItems.Remove(timerId);
+                noMoreRinging = _activeRingingItems.Count == 0;
+                if (noMoreRinging)
+                {
+                    StopAudioInternal();
+                }
+                else
+                {
+                    EnsureAudioPlaying();
+                }
+            }
+            if (noMoreRinging) FlashAppWindow(false);
+
+            var mainWin = MainWindow.Current;
+            if (mainWin != null)
+            {
+                mainWin.CountdownEngine.ResetTimer(timerId);
+                mainWin.CountdownEngine.StartTimer(timerId);
+                var timer = mainWin.CountdownEngine.GetTimer(timerId);
+                if (timer != null) mainWin.TimerRepository.SaveTimer(timer, DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+                AppLogger.Log("RESTART_TIMER", $"CountdownEngine reset and started Id: {timerId}");
             }
             else
             {
-                EnsureAudioPlaying();
+                AppLogger.LogWarning("RESTART_WARNING", "MainWindow.Current is null! Cannot restart in engine.");
             }
-        }
 
-        if (MainWindow.Current != null)
-        {
-            MainWindow.Current.CountdownEngine.ResetTimer(timerId);
-            MainWindow.Current.CountdownEngine.StartTimer(timerId);
-            var timer = MainWindow.Current.CountdownEngine.GetTimer(timerId);
-            if (timer != null) MainWindow.Current.TimerRepository.SaveTimer(timer, DateTimeOffset.UtcNow.ToUnixTimeSeconds());
-            AppLogger.Log("RESTART_TIMER", $"CountdownEngine reset and started Id: {timerId}");
+            try { OnItemDismissed?.Invoke("timer", timerId); }
+            catch (Exception ex) { AppLogger.LogError("RESTART_ERROR", $"OnItemDismissed handler error: {ex.Message}"); }
         }
-        else
+        catch (Exception ex)
         {
-            AppLogger.Log("RESTART_WARNING", "MainWindow.Current is null! Cannot restart in engine.");
+            AppLogger.LogError("RESTART_ERROR", $"RestartTimer failed: {ex}");
         }
-
-        OnItemDismissed?.Invoke("timer", timerId);
     }
 
     public static void StopAudio()
@@ -266,7 +301,8 @@ public static class StickyAlarmService
             StopAudioInternal();
         }
         FlashAppWindow(false);
-        OnAlarmDismissed?.Invoke();
+        try { OnAlarmDismissed?.Invoke(); }
+        catch (Exception ex) { AppLogger.LogError("AUDIO_ERROR", $"OnAlarmDismissed handler error: {ex.Message}"); }
     }
 
     private static void StopAudioInternal()
@@ -279,14 +315,28 @@ public static class StickyAlarmService
                 _player.Source = null;
                 _player.Dispose();
                 _player = null;
-                _currentPlayingSound = null;
                 AppLogger.Log("AUDIO", "MediaPlayer stopped and disposed.");
             }
         }
         catch (Exception ex)
         {
-            AppLogger.Log("AUDIO_ERROR", $"StopAudioInternal: {ex.Message}");
+            AppLogger.LogError("AUDIO_ERROR", $"StopAudioInternal player dispose: {ex.Message}");
         }
+
+        try
+        {
+            if (_currentMediaSource != null)
+            {
+                _currentMediaSource.Dispose();
+                _currentMediaSource = null;
+            }
+        }
+        catch (Exception ex)
+        {
+            AppLogger.LogError("AUDIO_ERROR", $"StopAudioInternal source dispose: {ex.Message}");
+        }
+
+        _currentPlayingSound = null;
     }
 
     private static void EnsureAudioPlaying()
@@ -313,10 +363,18 @@ public static class StickyAlarmService
             return;
         }
 
-        PlayLoopingAudio(soundName);
+        PlayLoopingAudioLocked(soundName);
     }
 
     public static void PlayLoopingAudio(string soundName)
+    {
+        lock (AudioLock)
+        {
+            PlayLoopingAudioLocked(soundName);
+        }
+    }
+
+    private static void PlayLoopingAudioLocked(string soundName)
     {
         if (string.IsNullOrWhiteSpace(soundName) || soundName.StartsWith("None", StringComparison.OrdinalIgnoreCase))
         {
@@ -338,90 +396,129 @@ public static class StickyAlarmService
 
             if (!string.IsNullOrEmpty(targetFile) && File.Exists(targetFile))
             {
-                _player = new MediaPlayer();
-                _player.Source = MediaSource.CreateFromUri(new Uri(targetFile));
-                _player.IsLoopingEnabled = true;
+                var source = MediaSource.CreateFromUri(new Uri(targetFile));
+                var player = new MediaPlayer
+                {
+                    Source = source,
+                    IsLoopingEnabled = true
+                };
+                _currentMediaSource = source;
+                _player = player;
                 _player.Play();
                 _currentPlayingSound = soundName;
                 AppLogger.Log("AUDIO", $"MediaPlayer looping: {targetFile}");
             }
             else
             {
-                AppLogger.Log("AUDIO_WARNING", $"Sound file not found: {targetFile}");
+                AppLogger.LogWarning("AUDIO_WARNING", $"Sound file not found: {targetFile}");
             }
         }
         catch (Exception ex)
         {
-            AppLogger.Log("AUDIO_ERROR", $"PlayLoopingAudio: {ex.Message}");
+            StopAudioInternal();
+            AppLogger.LogError("AUDIO_ERROR", $"PlayLoopingAudio: {ex.Message}");
         }
     }
 
     private static void Default_NotificationInvoked(AppNotificationManager sender, AppNotificationActivatedEventArgs args)
     {
-        AppLogger.Log("TOAST_IN_PROCESS", $"NotificationInvoked fired in-process! Arg count: {args.Arguments.Count}");
-        foreach (var kvp in args.Arguments)
+        try
         {
-            AppLogger.Log("TOAST_IN_PROCESS", $"  Arg: '{kvp.Key}' = '{kvp.Value}'");
+            AppLogger.Log("TOAST_IN_PROCESS", $"NotificationInvoked fired in-process! Arg count: {args.Arguments.Count}");
+            foreach (var kvp in args.Arguments)
+            {
+                AppLogger.Log("TOAST_IN_PROCESS", $"  Arg: '{kvp.Key}' = '{kvp.Value}'");
+            }
+            HandleNotificationPayload(args.Arguments);
         }
-        HandleNotificationPayload(args.Arguments);
+        catch (Exception ex)
+        {
+            AppLogger.LogError("TOAST_IN_PROCESS_ERROR", $"Default_NotificationInvoked failed: {ex}");
+        }
     }
 
     public static void HandleNotificationPayload(IDictionary<string, string> arguments)
     {
-        string action = arguments.TryGetValue("action", out var act) ? act : "view";
-        string type = arguments.TryGetValue("type", out var t) ? t : "";
-        string idStr = arguments.TryGetValue("id", out var i) ? i : "";
-        Guid.TryParse(idStr, out Guid id);
-
-        AppLogger.Log("PAYLOAD_HANDLER", $"Processing action='{action}', type='{type}', id='{id}'");
-
-        if (action == "dismiss")
+        try
         {
-            if (id != Guid.Empty)
-            {
-                DismissItem(id, type);
-            }
-            else
-            {
-                StopAudio();
-            }
-        }
-        else if (action == "restart" && type == "timer" && id != Guid.Empty)
-        {
-            RestartTimer(id);
-        }
-        else // "view" or clicked toast body
-        {
-            // Only silence the specific alert clicked so other concurrently ringing items keep alerting.
-            if (id != Guid.Empty)
-            {
-                ClearRingingItem(id);
-            }
-            else
-            {
-                StopAudio();
-            }
-            SingleInstanceLock.BringExistingInstanceToForeground();
+            string action = arguments.TryGetValue("action", out var act) ? act : "view";
+            string type = arguments.TryGetValue("type", out var t) ? t : "";
+            string idStr = arguments.TryGetValue("id", out var i) ? i : "";
+            Guid.TryParse(idStr, out Guid id);
 
-            if (MainWindow.Current != null)
+            AppLogger.Log("PAYLOAD_HANDLER", $"Processing action='{action}', type='{type}', id='{id}'");
+
+            if (string.Equals(action, "info", StringComparison.OrdinalIgnoreCase))
             {
-                MainWindow.Current.DispatcherQueue.TryEnqueue(() =>
+                // Informational toast: bring app forward without disturbing active alarms/timers.
+                SingleInstanceLock.BringExistingInstanceToForeground();
+                return;
+            }
+
+            if (string.Equals(action, "dismiss", StringComparison.OrdinalIgnoreCase))
+            {
+                if (id != Guid.Empty)
                 {
-                    AppLogger.Log("NAVIGATE", $"Navigating MainWindow to: {type}");
-                    if (type == "timer")
-                    {
-                        MainWindow.Current.NavigateToTag("Timer");
-                    }
-                    else if (type == "alarm")
-                    {
-                        MainWindow.Current.NavigateToTag("Alarm");
-                    }
-                    else if (type == "pipeline")
-                    {
-                        MainWindow.Current.NavigateToTag("Pipelines");
-                    }
-                });
+                    DismissItem(id, type);
+                }
+                else
+                {
+                    StopAudio();
+                }
             }
+            else if (string.Equals(action, "restart", StringComparison.OrdinalIgnoreCase) &&
+                     string.Equals(type, "timer", StringComparison.OrdinalIgnoreCase) &&
+                     id != Guid.Empty)
+            {
+                RestartTimer(id);
+            }
+            else // "view" or clicked toast body
+            {
+                // Only silence the specific alert clicked so other concurrently ringing items keep alerting.
+                if (id != Guid.Empty)
+                {
+                    ClearRingingItem(id);
+                }
+                else
+                {
+                    StopAudio();
+                }
+
+                var mainWin = MainWindow.Current;
+                var dq = mainWin?.DispatcherQueue;
+                if (mainWin != null && dq != null)
+                {
+                    dq.TryEnqueue(() =>
+                    {
+                        SingleInstanceLock.BringExistingInstanceToForeground();
+
+                        var currentWin = MainWindow.Current;
+                        if (currentWin == null) return;
+
+                        AppLogger.Log("NAVIGATE", $"Navigating MainWindow to: {type}");
+                        if (string.Equals(type, "timer", StringComparison.OrdinalIgnoreCase))
+                        {
+                            currentWin.NavigateToTag("Timer");
+                        }
+                        else if (string.Equals(type, "alarm", StringComparison.OrdinalIgnoreCase))
+                        {
+                            currentWin.NavigateToTag("Alarm");
+                        }
+                        else if (string.Equals(type, "pipeline", StringComparison.OrdinalIgnoreCase))
+                        {
+                            currentWin.NavigateToTag("Pipelines");
+                        }
+                    });
+                }
+                else
+                {
+                    SingleInstanceLock.BringExistingInstanceToForeground();
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            AppLogger.LogError("PAYLOAD_ERROR", $"HandleNotificationPayload failed: {ex}");
         }
     }
     [StructLayout(LayoutKind.Sequential)]

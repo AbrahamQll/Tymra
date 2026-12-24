@@ -9,6 +9,7 @@ namespace Tymra.UI
     public sealed partial class SettingsPage : Page
     {
         private bool _isInitializing = true;
+        private bool _isDialogOpen;
 
         public SettingsPage()
         {
@@ -170,7 +171,8 @@ namespace Tymra.UI
                 LogLevel newLevel = (LogLevel)(LogLevelComboBox.SelectedIndex + 1);
                 AppLogger.CurrentLevel = newLevel;
                 MainWindow.Current.SettingsRepository.SetIntSetting("DiagnosticLogLevel", (int)newLevel);
-                AppLogger.LogInfo("SETTINGS", $"Diagnostic verbosity level changed to: {newLevel} ({LogLevelComboBox.SelectedItem})");
+                var levelLabel = (LogLevelComboBox.SelectedItem as ComboBoxItem)?.Content ?? LogLevelComboBox.SelectedItem;
+                AppLogger.LogInfo("SETTINGS", $"Diagnostic verbosity level changed to: {newLevel} ({levelLabel})");
             }
         }
 
@@ -180,21 +182,37 @@ namespace Tymra.UI
             {
                 if (!File.Exists(AppLogger.FilePath))
                 {
-                    File.WriteAllText(AppLogger.FilePath, "--- Tymra Diagnostics Log Initialized ---\n");
+                    using var stream = new FileStream(AppLogger.FilePath, FileMode.OpenOrCreate, FileAccess.Write, FileShare.ReadWrite);
+                    using var writer = new StreamWriter(stream);
+                    writer.WriteLine("--- Tymra Diagnostics Log Initialized ---");
                 }
-                Process.Start(new ProcessStartInfo { FileName = AppLogger.FilePath, UseShellExecute = true });
+                using var proc = Process.Start(new ProcessStartInfo { FileName = AppLogger.FilePath, UseShellExecute = true });
             }
             catch (Exception ex)
             {
                 AppLogger.LogError("SETTINGS", $"Failed to open log file: {ex.Message}");
-                var dialog = new ContentDialog
+                if (_isDialogOpen || this.XamlRoot == null) return;
+
+                _isDialogOpen = true;
+                try
                 {
-                    Title = "Could Not Open Log File",
-                    Content = ex.Message,
-                    CloseButtonText = "OK",
-                    XamlRoot = this.XamlRoot
-                };
-                await dialog.ShowAsync();
+                    var dialog = new ContentDialog
+                    {
+                        Title = "Could Not Open Log File",
+                        Content = ex.Message,
+                        CloseButtonText = "OK",
+                        XamlRoot = this.XamlRoot
+                    };
+                    await dialog.ShowAsync();
+                }
+                catch (Exception dialogEx)
+                {
+                    AppLogger.LogError("SETTINGS", $"Failed to display log error dialog: {dialogEx.Message}");
+                }
+                finally
+                {
+                    _isDialogOpen = false;
+                }
             }
         }
 

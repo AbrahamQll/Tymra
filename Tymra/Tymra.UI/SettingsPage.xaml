@@ -22,7 +22,7 @@
 
                 <StackPanel Grid.Row="0" Spacing="4">
                     <TextBlock Text="Appearance &amp; Materials" FontSize="18" FontWeight="SemiBold"/>
-                    <TextBlock Text="Customize the transparency backdrop and color mode of the application." FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                    <TextBlock Text="Customize the transparency backdrop and color mode of the application." FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"/>
                 </StackPanel>
 
                 <!-- Backdrop Material Selector -->
@@ -46,7 +46,7 @@
                         <ComboBoxItem Content="Always Dark Mode"/>
                         <ComboBoxItem Content="Always Light Mode"/>
                     </ComboBox>
-                    <TextBlock x:Name="ColorModeOverrideHint" Text="Overridden by the selected solid theme." FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Visibility="Collapsed"/>
+                    <TextBlock x:Name="ColorModeOverrideHint" Text="Overridden by the selected solid theme." FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" Visibility="Collapsed"/>
                 </StackPanel>
             </Grid>
 
@@ -62,31 +62,31 @@
 
                 <StackPanel Grid.Row="0" Spacing="4">
                     <TextBlock Text="Alert &amp; Notification Rules" FontSize="18" FontWeight="SemiBold"/>
-                    <TextBlock Text="Configure window flashing and missed alarm behavior when waking or booting up." FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                    <TextBlock Text="Configure window flashing and missed alarm behavior when waking or booting up." FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"/>
                 </StackPanel>
 
                 <!-- Flash Screen Toggle -->
-                <Grid Grid.Row="1">
+                <Grid Grid.Row="1" ColumnSpacing="12">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*"/>
                         <ColumnDefinition Width="Auto"/>
                     </Grid.ColumnDefinitions>
                     <StackPanel Spacing="2">
-                        <TextBlock Text="Flash Window &amp; Taskbar on Alerts" FontSize="13" FontWeight="Medium"/>
-                        <TextBlock Text="Visually flashes the taskbar and app window when an alarm or timer goes off." FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                        <TextBlock Text="Flash Window &amp; Taskbar on Alerts" FontSize="13" FontWeight="Medium" TextWrapping="Wrap"/>
+                        <TextBlock Text="Visually flashes the taskbar and app window when an alarm or timer goes off." FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"/>
                     </StackPanel>
                     <ToggleSwitch x:Name="FlashScreenToggle" Grid.Column="1" Toggled="FlashScreenToggle_Toggled" OnContent="On" OffContent="Off"/>
                 </Grid>
 
                 <!-- Notify Missed Alerts Toggle -->
-                <Grid Grid.Row="2">
+                <Grid Grid.Row="2" ColumnSpacing="12">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*"/>
                         <ColumnDefinition Width="Auto"/>
                     </Grid.ColumnDefinitions>
                     <StackPanel Spacing="2">
-                        <TextBlock Text="Notify on Missed Alarms &amp; Timers" FontSize="13" FontWeight="Medium"/>
-                        <TextBlock Text="Shows an informational notification if an alarm or timer completed while Tymra was closed." FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                        <TextBlock Text="Notify on Missed Alarms &amp; Timers" FontSize="13" FontWeight="Medium" TextWrapping="Wrap"/>
+                        <TextBlock Text="Shows an informational notification if an alarm or timer completed while Tymra was closed." FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"/>
                     </StackPanel>
                     <ToggleSwitch x:Name="NotifyMissedToggle" Grid.Column="1" Toggled="NotifyMissedToggle_Toggled" OnContent="On" OffContent="Off"/>
                 </Grid>
@@ -94,7 +94,7 @@
                 <!-- Active Ring Grace Window -->
                 <StackPanel Grid.Row="3" Spacing="6">
                     <TextBlock Text="Active Ring Grace on Startup" FontSize="13" FontWeight="Medium"/>
-                    <TextBlock Text="If opened within this window, the alarm/timer still rings loudly." FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                    <TextBlock Text="If opened within this window, the alarm/timer still rings loudly." FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"/>
                     <ComboBox x:Name="ActiveGraceComboBox" SelectionChanged="ActiveGraceComboBox_SelectionChanged" HorizontalAlignment="Stretch">
                         <ComboBoxItem Content="30 seconds"/>
                         <ComboBoxItem Content="1 minute"/>
@@ -106,7 +106,7 @@
                 <!-- Missed Alert Window -->
                 <StackPanel Grid.Row="4" Spacing="6">
                     <TextBlock Text="Missed Alert Horizon" FontSize="13" FontWeight="Medium"/>
-                    <TextBlock Text="Maximum lateness to show an informational missed alert toast." FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                    <TextBlock Text="Maximum lateness to show an informational missed alert toast." FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"/>
                     <ComboBox x:Name="MissedGraceComboBox" SelectionChanged="MissedGraceComboBox_SelectionChanged" HorizontalAlignment="Stretch">
                         <ComboBoxItem Content="5 minutes"/>
                         <ComboBoxItem Content="15 minutes"/>
@@ -127,18 +127,18 @@
 
                 <StackPanel Grid.Row="0" Spacing="4">
                     <TextBlock Text="Diagnostics &amp; Deep Logging" FontSize="18" FontWeight="SemiBold"/>
-                    <TextBlock Text="Control runtime telemetry and multi-process lifecycle logs for troubleshooting." FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                    <TextBlock Text="Control runtime telemetry and multi-process lifecycle logs for troubleshooting." FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"/>
                 </StackPanel>
 
                 <!-- Enable / Disable Master Toggle -->
-                <Grid Grid.Row="1">
+                <Grid Grid.Row="1" ColumnSpacing="12">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*"/>
                         <ColumnDefinition Width="Auto"/>
                     </Grid.ColumnDefinitions>
                     <StackPanel Spacing="2">
-                        <TextBlock Text="Enable Diagnostic Logging" FontSize="13" FontWeight="Medium"/>
-                        <TextBlock Text="Writes detailed activity to disk and Visual Studio output." FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                        <TextBlock Text="Enable Diagnostic Logging" FontSize="13" FontWeight="Medium" TextWrapping="Wrap"/>
+                        <TextBlock Text="Writes detailed activity to disk and Visual Studio output." FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"/>
                     </StackPanel>
                     <ToggleSwitch x:Name="LoggingToggle" Grid.Column="1" Toggled="LoggingToggle_Toggled" OnContent="On" OffContent="Off"/>
                 </Grid>

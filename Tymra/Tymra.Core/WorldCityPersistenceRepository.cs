@@ -48,12 +48,12 @@ public class WorldCityPersistenceRepository
             """;
 
         cmd.Parameters.AddWithValue("@id", id.ToString());
-        cmd.Parameters.AddWithValue("@cityName", cityName);
-        cmd.Parameters.AddWithValue("@countryName", countryName);
-        cmd.Parameters.AddWithValue("@countryCode", countryCode);
-        cmd.Parameters.AddWithValue("@timeZoneId", timeZoneId);
-        cmd.Parameters.AddWithValue("@latitude", latitude);
-        cmd.Parameters.AddWithValue("@longitude", longitude);
+        cmd.Parameters.AddWithValue("@cityName", cityName ?? "");
+        cmd.Parameters.AddWithValue("@countryName", countryName ?? "");
+        cmd.Parameters.AddWithValue("@countryCode", countryCode ?? "");
+        cmd.Parameters.AddWithValue("@timeZoneId", string.IsNullOrWhiteSpace(timeZoneId) ? "UTC" : timeZoneId);
+        cmd.Parameters.AddWithValue("@latitude", double.IsFinite(latitude) ? latitude : 0.0);
+        cmd.Parameters.AddWithValue("@longitude", double.IsFinite(longitude) ? longitude : 0.0);
         cmd.Parameters.AddWithValue("@sortOrder", sortOrder);
 
         cmd.ExecuteNonQuery();
@@ -77,16 +77,20 @@ public class WorldCityPersistenceRepository
         var list = new List<PersistedCityItem>();
 
         using var cmd = connection.CreateCommand();
-        cmd.CommandText = "SELECT Id, CityName, CountryName, CountryCode, TimeZoneId, Latitude, Longitude, SortOrder FROM PinnedWorldCities ORDER BY SortOrder ASC;";
+        cmd.CommandText = "SELECT Id, CityName, CountryName, CountryCode, TimeZoneId, Latitude, Longitude, SortOrder FROM PinnedWorldCities ORDER BY SortOrder ASC, CityName ASC, Id ASC;";
         using var reader = cmd.ExecuteReader();
 
         while (reader.Read())
         {
-            Guid id = Guid.Parse(reader.GetString(0));
-            string cityName = reader.GetString(1);
-            string countryName = reader.GetString(2);
-            string countryCode = reader.GetString(3);
-            string timeZoneId = reader.GetString(4);
+            if (reader.IsDBNull(0) || !Guid.TryParse(reader.GetString(0), out Guid id))
+            {
+                continue;
+            }
+
+            string cityName = reader.IsDBNull(1) ? "" : reader.GetString(1);
+            string countryName = reader.IsDBNull(2) ? "" : reader.GetString(2);
+            string countryCode = reader.IsDBNull(3) ? "" : reader.GetString(3);
+            string timeZoneId = reader.IsDBNull(4) ? "UTC" : reader.GetString(4);
             double lat = reader.GetDouble(5);
             double lon = reader.GetDouble(6);
             int sortOrder = reader.GetInt32(7);
@@ -97,8 +101,8 @@ public class WorldCityPersistenceRepository
                 CountryName: countryName,
                 CountryCode: countryCode,
                 TimeZoneId: timeZoneId,
-                Latitude: lat,
-                Longitude: lon,
+                Latitude: double.IsFinite(lat) ? lat : 0.0,
+                Longitude: double.IsFinite(lon) ? lon : 0.0,
                 SortOrder: sortOrder
             ));
         }

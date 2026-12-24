@@ -11,15 +11,16 @@ public static class NotificationService
         try
         {
             var notification = new AppNotificationBuilder()
+                .AddArgument("action", "info")
                 .AddText($"⏰ {timerTitle}")
                 .AddText(message)
                 .BuildNotification();
 
             AppNotificationManager.Default.Show(notification);
         }
-        catch
+        catch (Exception ex)
         {
-            // Fallback for non-packaged dev environment
+            AppLogger.LogError("NOTIFICATION", $"Failed to show informational toast '{timerTitle}': {ex.Message}");
         }
     }
 }

@@ -16,6 +16,7 @@ public record PersistedTimerItem(
 
 public class TimerPersistenceRepository
 {
+    private const double MaxDurationSeconds = 999.0 * 86400.0;
     private readonly string _connectionString;
 
     public TimerPersistenceRepository(string dbPath)
@@ -30,6 +31,8 @@ public class TimerPersistenceRepository
 
     public void SaveTimer(CountdownTimerItem timer, long startTimestampUnix)
     {
+        ArgumentNullException.ThrowIfNull(timer);
+
         using var connection = DatabaseInitializer.OpenConnection(_connectionString);
 
         using var cmd = connection.CreateCommand();
@@ -46,12 +49,12 @@ public class TimerPersistenceRepository
             """;
 
         cmd.Parameters.AddWithValue("@id", timer.Id.ToString());
-        cmd.Parameters.AddWithValue("@title", timer.Title);
-        cmd.Parameters.AddWithValue("@initialSec", timer.InitialDuration.TotalSeconds);
-        cmd.Parameters.AddWithValue("@remainingSec", timer.RemainingDuration.TotalSeconds);
+        cmd.Parameters.AddWithValue("@title", string.IsNullOrWhiteSpace(timer.Title) ? "Timer" : timer.Title);
+        cmd.Parameters.AddWithValue("@initialSec", Math.Clamp(timer.InitialDuration.TotalSeconds, 0.0, MaxDurationSeconds));
+        cmd.Parameters.AddWithValue("@remainingSec", Math.Clamp(timer.RemainingDuration.TotalSeconds, 0.0, MaxDurationSeconds));
         cmd.Parameters.AddWithValue("@startUnix", startTimestampUnix);
         cmd.Parameters.AddWithValue("@isRunning", timer.IsRunning ? 1 : 0);
-        cmd.Parameters.AddWithValue("@sound", timer.SoundName);
+        cmd.Parameters.AddWithValue("@sound", string.IsNullOrWhiteSpace(timer.SoundName) ? "Alert_01" : timer.SoundName);
 
         cmd.ExecuteNonQuery();
     }
@@ -78,13 +81,23 @@ public class TimerPersistenceRepository
 
         while (reader.Read())
         {
-            Guid id = Guid.Parse(reader.GetString(0));
-            string title = reader.IsDBNull(1) ? "Timer" : reader.GetString(1);
-            double initSec = reader.GetDouble(2);
-            double remSec = reader.GetDouble(3);
+            if (reader.IsDBNull(0) || !Guid.TryParse(reader.GetString(0), out Guid id))
+            {
+                continue;
+            }
+
+            string rawTitle = reader.IsDBNull(1) ? "" : reader.GetString(1);
+            string title = string.IsNullOrWhiteSpace(rawTitle) ? "Timer" : rawTitle;
+
+            double rawInitSec = reader.GetDouble(2);
+            double rawRemSec = reader.GetDouble(3);
+            double initSec = double.IsFinite(rawInitSec) ? Math.Clamp(rawInitSec, 0.0, MaxDurationSeconds) : 0.0;
+            double remSec = double.IsFinite(rawRemSec) ? Math.Clamp(rawRemSec, 0.0, MaxDurationSeconds) : 0.0;
+
             long startUnix = reader.GetInt64(4);
             bool isRunning = reader.GetInt32(5) == 1;
-            string sound = reader.IsDBNull(6) ? "Alert_01" : reader.GetString(6);
+            string rawSound = reader.IsDBNull(6) ? "" : reader.GetString(6);
+            string sound = string.IsNullOrWhiteSpace(rawSound) ? "Alert_01" : rawSound;
 
             timers.Add(new PersistedTimerItem(
                 Id: id,

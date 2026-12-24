@@ -21,6 +21,7 @@
 
                 <AutoSuggestBox x:Name="CitySearchBox" 
                                 Grid.Column="1" 
+                                TextMemberPath="CityName"
                                 PlaceholderText="Search over 150,000 global cities by name or country (e.g., Tokyo, London, Dubai, Reykjavik)..." 
                                 TextChanged="CitySearchBox_TextChanged" 
                                 QuerySubmitted="CitySearchBox_QuerySubmitted"
@@ -57,12 +58,12 @@
 
                         <StackPanel Grid.Column="0" Spacing="4">
                             <StackPanel Orientation="Horizontal" Spacing="8">
-                                <Border x:Name="NtpStatusPill" Background="#107C41" CornerRadius="6" Padding="8,3">
-                                    <TextBlock x:Name="NtpStatusText" Text="Atomic Consensus Synchronized" FontSize="11" FontWeight="Bold" Foreground="White"/>
+                                <Border x:Name="NtpStatusPill" Background="#6E7681" CornerRadius="6" Padding="8,3">
+                                    <TextBlock x:Name="NtpStatusText" Text="Checking Atomic Consensus..." FontSize="11" FontWeight="Bold" Foreground="White"/>
                                 </Border>
-                                <TextBlock x:Name="NtpAccuracyRatingText" Text="Exact Standard (&lt;10ms offset)" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                <TextBlock x:Name="NtpAccuracyRatingText" Text="Pending verification" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center"/>
                             </StackPanel>
-                            <TextBlock x:Name="NtpDescriptionText" Text="Your PC clock is synchronized with global atomic time reference clusters." FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                            <TextBlock x:Name="NtpDescriptionText" Text="Verifying your PC clock against global atomic time reference clusters." FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
                         </StackPanel>
 
                         <Button x:Name="CheckNtpButton" Grid.Column="1" Click="CheckNtpButton_Click" Style="{StaticResource AccentButtonStyle}" Padding="12,6" CornerRadius="14">

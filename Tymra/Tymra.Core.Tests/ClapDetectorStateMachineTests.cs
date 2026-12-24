@@ -6,47 +6,71 @@ namespace Tymra.Core.Tests;
 
 public class ClapDetectorStateMachineTests
 {
+    private static readonly DateTime BaseTime = new(2026, 8, 17, 12, 0, 0, DateTimeKind.Utc);
+
     [Fact]
     public void ProcessLevel_LowAmbientNoise_RemainsIdle()
     {
         var detector = new ClapDetectorStateMachine();
-        DateTime now = DateTime.Now;
 
         for (int i = 0; i < 10; i++)
         {
-            detector.ProcessLevel(0.002f, 0.30, now.AddMilliseconds(i * 10));
+            detector.ProcessLevel(0.002f, 0.30, BaseTime.AddMilliseconds(i * 10));
         }
 
         Assert.Equal(ClapState.Idle, detector.CurrentState);
     }
 
     [Fact]
-    public void ProcessLevel_FullClapSequence_FiresOnClapDetected()
+    public void ProcessLevel_GradualDecayClapSequence_FiresOnClapDetected()
     {
         var detector = new ClapDetectorStateMachine();
-        DateTime baseTime = new DateTime(2026, 8, 17, 12, 0, 0);
 
         bool fired = false;
         detector.OnClapDetected += () => fired = true;
 
         // Baseline quiet
-        detector.ProcessLevel(0.001f, 0.30, baseTime);
+        detector.ProcessLevel(0.001f, 0.30, BaseTime);
 
         // 1. Idle -> Attack (Sharp spike to 0.80)
-        detector.ProcessLevel(0.80f, 0.30, baseTime.AddMilliseconds(10));
+        detector.ProcessLevel(0.80f, 0.30, BaseTime.AddMilliseconds(10));
         Assert.Equal(ClapState.Attack, detector.CurrentState);
 
-        // 2. Attack -> Decay (Level drops quickly to 0.20)
-        detector.ProcessLevel(0.20f, 0.30, baseTime.AddMilliseconds(20));
+        // 2. Attack -> Decay (0.50 is < 0.80 * 0.8 = 0.64, but >= 0.80 * 0.30 = 0.24)
+        detector.ProcessLevel(0.50f, 0.30, BaseTime.AddMilliseconds(20));
         Assert.Equal(ClapState.Decay, detector.CurrentState);
 
-        // 3. Decay -> Settle (Level drops below DecayRatio)
-        detector.ProcessLevel(0.05f, 0.30, baseTime.AddMilliseconds(30));
+        // 3. Decay -> Settle (0.15 is < 0.80 * 0.30 = 0.24)
+        detector.ProcessLevel(0.15f, 0.30, BaseTime.AddMilliseconds(30));
         Assert.Equal(ClapState.Settle, detector.CurrentState);
 
-        // 4. Settle Window Passed -> Clap Confirmed!
-        detector.ProcessLevel(0.001f, 0.30, baseTime.AddMilliseconds(200));
+        // 4. Settle Window Passed (> 150ms) -> Clap Confirmed!
+        detector.ProcessLevel(0.001f, 0.30, BaseTime.AddMilliseconds(200));
 
+        Assert.True(fired);
+        Assert.Equal(ClapState.Idle, detector.CurrentState);
+    }
+
+    [Fact]
+    public void ProcessLevel_FastDecayFallthrough_AttackDirectlyToSettle_FiresOnClapDetected()
+    {
+        var detector = new ClapDetectorStateMachine();
+
+        bool fired = false;
+        detector.OnClapDetected += () => fired = true;
+
+        detector.ProcessLevel(0.001f, 0.30, BaseTime);
+
+        // Idle -> Attack
+        detector.ProcessLevel(0.80f, 0.30, BaseTime.AddMilliseconds(10));
+        Assert.Equal(ClapState.Attack, detector.CurrentState);
+
+        // Single-frame fast decay: 0.15 < 0.80 * 0.30 (0.24) jumps straight to Settle
+        detector.ProcessLevel(0.15f, 0.30, BaseTime.AddMilliseconds(20));
+        Assert.Equal(ClapState.Settle, detector.CurrentState);
+
+        // Settle completes
+        detector.ProcessLevel(0.001f, 0.30, BaseTime.AddMilliseconds(180));
         Assert.True(fired);
         Assert.Equal(ClapState.Idle, detector.CurrentState);
     }
@@ -55,20 +79,106 @@ public class ClapDetectorStateMachineTests
     public void ProcessLevel_SustainedSpeech_FailsSettleCheck()
     {
         var detector = new ClapDetectorStateMachine();
-        DateTime baseTime = new DateTime(2026, 8, 17, 12, 0, 0);
 
         bool fired = false;
         detector.OnClapDetected += () => fired = true;
 
-        // Spike onset
-        detector.ProcessLevel(0.80f, 0.30, baseTime);
-        detector.ProcessLevel(0.20f, 0.30, baseTime.AddMilliseconds(20)); // Decay
-        detector.ProcessLevel(0.05f, 0.30, baseTime.AddMilliseconds(30)); // Settle
+        detector.ProcessLevel(0.80f, 0.30, BaseTime);
+        detector.ProcessLevel(0.50f, 0.30, BaseTime.AddMilliseconds(20)); // Decay
+        detector.ProcessLevel(0.05f, 0.30, BaseTime.AddMilliseconds(30)); // Settle
+        Assert.Equal(ClapState.Settle, detector.CurrentState);
 
-        // Speech rebounds immediately before SettleWindow completes
-        detector.ProcessLevel(0.60f, 0.30, baseTime.AddMilliseconds(50));
+        // Speech rebounds before SettleWindow completes
+        detector.ProcessLevel(0.60f, 0.30, BaseTime.AddMilliseconds(50));
 
         Assert.False(fired);
         Assert.Equal(ClapState.Idle, detector.CurrentState);
+    }
+
+    [Fact]
+    public void ProcessLevel_RisingAmbientNoise_AdaptsBackgroundLevelSmoothly()
+    {
+        var detector = new ClapDetectorStateMachine();
+        float initialBg = detector.BackgroundLevel;
+
+        // Ambient noise jumps to 0.10 (> 2 * initial 0.001) but stays below threshold 0.30
+        for (int i = 0; i < 200; i++)
+        {
+            detector.ProcessLevel(0.10f, 0.30, BaseTime.AddMilliseconds(i * 10));
+        }
+
+        Assert.Equal(ClapState.Idle, detector.CurrentState);
+        Assert.True(detector.BackgroundLevel > initialBg * 10f, $"BackgroundLevel failed to adapt upward: {detector.BackgroundLevel}");
+        Assert.True(detector.BackgroundLevel > 0.05f);
+    }
+
+    [Fact]
+    public void ProcessLevel_TimeoutCheckedBeforeLevel_PreventsFalseClapAndPreservesValidClap()
+    {
+        // Case A: Attack timeout checked BEFORE level drop -> does not advance to Decay/Settle
+        var detector1 = new ClapDetectorStateMachine();
+        detector1.ProcessLevel(0.80f, 0.30, BaseTime);
+        Assert.Equal(ClapState.Attack, detector1.CurrentState);
+
+        // 50ms > AttackMaxMs (40ms): even though level dropped to 0.05, timeout returns to Idle
+        detector1.ProcessLevel(0.05f, 0.30, BaseTime.AddMilliseconds(50));
+        Assert.Equal(ClapState.Idle, detector1.CurrentState);
+
+        // Case B: Settle timeout checked BEFORE new loud frame -> valid clap STILL fires
+        var detector2 = new ClapDetectorStateMachine();
+        bool fired = false;
+        detector2.OnClapDetected += () => fired = true;
+
+        detector2.ProcessLevel(0.80f, 0.30, BaseTime);
+        detector2.ProcessLevel(0.10f, 0.30, BaseTime.AddMilliseconds(10)); // Fast-decay -> Settle
+        Assert.Equal(ClapState.Settle, detector2.CurrentState);
+
+        // 200ms > SettleWindowMs (150ms): loud frame arrives after settle window already passed
+        detector2.ProcessLevel(0.90f, 0.30, BaseTime.AddMilliseconds(210));
+        Assert.True(fired);
+        Assert.Equal(ClapState.Idle, detector2.CurrentState);
+    }
+
+    [Fact]
+    public void ProcessLevel_NegativeNaNAndInfinity_HandledSafely()
+    {
+        var detector = new ClapDetectorStateMachine();
+        float bgBefore = detector.BackgroundLevel;
+
+        detector.ProcessLevel(float.NaN, 0.30, BaseTime);
+        detector.ProcessLevel(float.PositiveInfinity, 0.30, BaseTime.AddMilliseconds(10));
+        detector.ProcessLevel(0.80f, double.NaN, BaseTime.AddMilliseconds(20));
+        detector.ProcessLevel(-0.5f, 0.30, BaseTime.AddMilliseconds(30));
+
+        Assert.Equal(ClapState.Idle, detector.CurrentState);
+        Assert.True(float.IsFinite(detector.BackgroundLevel));
+        Assert.True(detector.BackgroundLevel >= 0.0005f);
+        Assert.True(detector.BackgroundLevel <= bgBefore + 0.001f);
+    }
+
+    [Fact]
+    public void ProcessLevel_BackwardClockJump_DoesNotFreezeCooldownOrStates()
+    {
+        var detector = new ClapDetectorStateMachine();
+        int claps = 0;
+        detector.OnClapDetected += () => claps++;
+
+        // First clap
+        detector.ProcessLevel(0.80f, 0.30, BaseTime);
+        detector.ProcessLevel(0.10f, 0.30, BaseTime.AddMilliseconds(10));
+        detector.ProcessLevel(0.01f, 0.30, BaseTime.AddMilliseconds(170));
+        Assert.Equal(1, claps);
+
+        // Wall clock jumps backward by 10 seconds -> should not freeze cooldown
+        DateTime jumpedBack = BaseTime.AddSeconds(-10);
+        detector.ProcessLevel(0.80f, 0.30, jumpedBack);
+        Assert.Equal(ClapState.Attack, detector.CurrentState);
+
+        // Backward jump inside Attack resets state entry timestamp instead of timing out
+        detector.ProcessLevel(0.10f, 0.30, jumpedBack.AddSeconds(-5));
+        Assert.Equal(ClapState.Settle, detector.CurrentState);
+
+        detector.ProcessLevel(0.01f, 0.30, jumpedBack.AddSeconds(-5).AddMilliseconds(160));
+        Assert.Equal(2, claps);
     }
 }

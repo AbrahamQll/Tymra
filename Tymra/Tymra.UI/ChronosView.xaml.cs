@@ -4,6 +4,7 @@ using Microsoft.UI.Xaml.Media;
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text;
@@ -22,6 +23,8 @@ namespace Tymra.UI
     public sealed partial class ChronosView : UserControl
     {
         private DateTime _scrubbedUtcTime = DateTime.UtcNow;
+        private DateTime _lastMatrixHourUtc = DateTime.MinValue;
+        private DateTime _validationHintUntilUtc = DateTime.MinValue;
         private bool _isLiveMode = true;
         private bool _suppressSliderEvent;
         private readonly ObservableCollection<MatrixSlotDisplayItem> _matrixSlots = new();
@@ -39,8 +42,15 @@ namespace Tymra.UI
 
         public void TickLive()
         {
-            if (!_isLiveMode) return;
-            _scrubbedUtcTime = DateTime.UtcNow;
+            if (_isLiveMode)
+            {
+                _scrubbedUtcTime = DateTime.UtcNow;
+                DateTime currentHourUtc = new DateTime(_scrubbedUtcTime.Year, _scrubbedUtcTime.Month, _scrubbedUtcTime.Day, _scrubbedUtcTime.Hour, 0, 0, DateTimeKind.Utc);
+                if (currentHourUtc != _lastMatrixHourUtc)
+                {
+                    RefreshMatrix();
+                }
+            }
             UpdateDisplay();
         }
 
@@ -58,8 +68,9 @@ namespace Tymra.UI
             var engine = MainWindow.Current?.WorldClockEngine;
             if (engine == null) return;
 
-            DateTime baseUtc = _scrubbedUtcTime.Date.AddHours(_scrubbedUtcTime.Hour - 12);
+            DateTime baseUtc = DateTime.SpecifyKind(_scrubbedUtcTime.Date.AddHours(_scrubbedUtcTime.Hour - 12), DateTimeKind.Utc);
             var slots = engine.CalculateGlobalOverlapMatrix(baseUtc, 24);
+            _lastMatrixHourUtc = new DateTime(_scrubbedUtcTime.Year, _scrubbedUtcTime.Month, _scrubbedUtcTime.Day, _scrubbedUtcTime.Hour, 0, 0, DateTimeKind.Utc);
 
             _matrixSlots.Clear();
             int offsetCounter = -12;
@@ -144,10 +155,25 @@ namespace Tymra.UI
         {
             if (sender is Button btn && btn.Tag is int hourOffset)
             {
-                // Snap cleanly to the clicked slot's exact UTC hour (avoids minute drift).
-                DateTime targetSlotUtc = _scrubbedUtcTime.Date.AddHours(_scrubbedUtcTime.Hour + hourOffset);
+                // Snap cleanly to the clicked slot's exact :00 UTC hour without ValueChanged drift.
+                DateTime targetSlotUtc = DateTime.SpecifyKind(_scrubbedUtcTime.Date.AddHours(_scrubbedUtcTime.Hour + hourOffset), DateTimeKind.Utc);
                 double minutesFromNow = Math.Clamp((targetSlotUtc - DateTime.UtcNow).TotalMinutes, -1440, 1440);
-                TimeScrubberSlider.Value = Math.Round(minutesFromNow / 15.0) * 15.0;
+
+                _isLiveMode = false;
+                _scrubbedUtcTime = targetSlotUtc;
+                _suppressSliderEvent = true;
+                try
+                {
+                    TimeScrubberSlider.Value = Math.Round(minutesFromNow / 15.0) * 15.0;
+                }
+                finally
+                {
+                    _suppressSliderEvent = false;
+                }
+
+                UpdateDisplay();
+                RefreshMatrix();
+                OnScrubbedUtcChanged?.Invoke(_scrubbedUtcTime);
             }
         }
 
@@ -155,26 +181,37 @@ namespace Tymra.UI
         {
             DateTime local = _scrubbedUtcTime.ToLocalTime();
 
-            if (LocalTimeText != null) LocalTimeText.Text = local.ToString("yyyy-MM-dd h:mm:ss tt");
-            if (UtcTimeText != null) UtcTimeText.Text = _scrubbedUtcTime.ToString("yyyy-MM-dd HH:mm:ss 'UTC'");
+            if (LocalTimeText != null) LocalTimeText.Text = local.ToString("yyyy-MM-dd h:mm:ss tt", CultureInfo.InvariantCulture);
+            if (UtcTimeText != null) UtcTimeText.Text = _scrubbedUtcTime.ToString("yyyy-MM-dd HH:mm:ss 'UTC'", CultureInfo.InvariantCulture);
 
-            double totalMinutes = TimeScrubberSlider?.Value ?? 0;
-            if (ScrubOffsetLabel != null)
+            if (ScrubOffsetLabel != null && ScrubOffsetLiveLabel != null)
             {
-                if (Math.Abs(totalMinutes) < 1.0)
+                if (_isLiveMode)
                 {
-                    ScrubOffsetLabel.Text = "LIVE (Now)";
-                    ScrubOffsetLabel.Foreground = (Brush)Application.Current.Resources["AccentTextFillColorPrimaryBrush"];
+                    ScrubOffsetLiveLabel.Visibility = Visibility.Visible;
+                    ScrubOffsetLabel.Visibility = Visibility.Collapsed;
                 }
                 else
                 {
-                    string sign = totalMinutes > 0 ? "+" : "-";
-                    double absMin = Math.Abs(totalMinutes);
-                    int hrs = (int)(absMin / 60);
-                    int mins = (int)(absMin % 60);
+                    ScrubOffsetLiveLabel.Visibility = Visibility.Collapsed;
+                    ScrubOffsetLabel.Visibility = Visibility.Visible;
 
-                    ScrubOffsetLabel.Text = mins == 0 ? $"{sign}{hrs}h from live" : $"{sign}{hrs}h {mins}m from live";
-                    ScrubOffsetLabel.Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"];
+                    int roundedMinutes = (int)Math.Round((_scrubbedUtcTime - DateTime.UtcNow).TotalMinutes);
+                    if (roundedMinutes == 0)
+                    {
+                        ScrubOffsetLabel.Text = "0m from live";
+                    }
+                    else
+                    {
+                        string sign = roundedMinutes > 0 ? "+" : "-";
+                        int absMin = Math.Abs(roundedMinutes);
+                        int hrs = absMin / 60;
+                        int mins = absMin % 60;
+
+                        ScrubOffsetLabel.Text = hrs == 0
+                            ? $"{sign}{mins}m from live"
+                            : (mins == 0 ? $"{sign}{hrs}h from live" : $"{sign}{hrs}h {mins}m from live");
+                    }
                 }
             }
 
@@ -183,7 +220,7 @@ namespace Tymra.UI
                 SelectedSlotSummaryText.Text = $"Target Selection: {local:dddd, MMM d} at {local:h:mm tt} (Local)";
             }
 
-            if (ExportCountdownPreviewText != null)
+            if (ExportCountdownPreviewText != null && DateTime.UtcNow >= _validationHintUntilUtc)
             {
                 TimeSpan diff = local - DateTime.Now;
                 string countdownStr = diff > TimeSpan.Zero
@@ -196,60 +233,83 @@ namespace Tymra.UI
 
         private async void ExportAlarmButton_Click(object sender, RoutedEventArgs e)
         {
-            DateTime local = CurrentScrubbedUtc.ToLocalTime();
-            if (local <= DateTime.Now)
+            try
             {
-                ExportCountdownPreviewText.Text = "Cannot export a past time — scrub forward into the future first.";
-                return;
+                DateTime local = CurrentScrubbedUtc.ToLocalTime();
+                if (local <= DateTime.Now)
+                {
+                    _validationHintUntilUtc = DateTime.UtcNow.AddSeconds(3);
+                    if (ExportCountdownPreviewText != null)
+                    {
+                        ExportCountdownPreviewText.Text = "Cannot export a past time — scrub forward into the future first.";
+                    }
+                    return;
+                }
+
+                var timeOfDay = new TimeOnly(local.Hour, local.Minute, local.Second);
+
+                var engine = MainWindow.Current?.AlarmEngine;
+                var repo = MainWindow.Current?.AlarmRepository;
+                if (engine == null || repo == null) return;
+
+                Guid id = engine.CreateAlarm(
+                    $"Meeting: {local:MMM d, h:mm tt}",
+                    timeOfDay,
+                    AlarmDays.None,
+                    "Alert_01",
+                    10,
+                    DateTime.Now,
+                    explicitNextOccurrence: local);
+                var item = engine.GetAlarm(id);
+                if (item != null)
+                {
+                    repo.SaveAlarm(item);
+                    string countdown = AlarmEngine.FormatTimeUntil(item.NextOccurrence, DateTime.Now);
+                    NotificationService.SendTimerToast("Meeting Alarm Scheduled", $"Alarm created for {local:dddd h:mm:ss tt} ({countdown}).");
+                    _validationHintUntilUtc = DateTime.UtcNow.AddSeconds(3);
+                    if (ExportCountdownPreviewText != null)
+                    {
+                        ExportCountdownPreviewText.Text = $"✓ Alarm saved for {local:dddd h:mm:ss tt} ({countdown}).";
+                    }
+                    await System.Threading.Tasks.Task.Delay(3000);
+                    if (DateTime.UtcNow >= _validationHintUntilUtc)
+                    {
+                        UpdateDisplay();
+                    }
+                }
             }
-
-            var timeOfDay = new TimeOnly(local.Hour, local.Minute, local.Second);
-
-            var engine = MainWindow.Current?.AlarmEngine;
-            var repo = MainWindow.Current?.AlarmRepository;
-            if (engine == null || repo == null) return;
-
-            Guid id = engine.CreateAlarm(
-                $"Meeting: {local:MMM d, h:mm tt}",
-                timeOfDay,
-                AlarmDays.None,
-                "Alert_01",
-                10,
-                DateTime.Now,
-                explicitNextOccurrence: local);
-            var item = engine.GetAlarm(id);
-            if (item != null)
+            catch (Exception ex)
             {
-                repo.SaveAlarm(item);
-                string countdown = AlarmEngine.FormatTimeUntil(item.NextOccurrence, DateTime.Now);
-                NotificationService.SendTimerToast("Meeting Alarm Scheduled", $"Alarm created for {local:dddd h:mm:ss tt} ({countdown}).");
-                ExportCountdownPreviewText.Text = $"✓ Alarm saved for {local:dddd h:mm:ss tt} ({countdown}).";
-                await System.Threading.Tasks.Task.Delay(3000);
-                UpdateDisplay();
+                AppLogger.LogError("CHRONOS_EXPORT", $"Failed to export Chronos alarm: {ex.Message}");
+                _validationHintUntilUtc = DateTime.UtcNow.AddSeconds(3);
+                if (ExportCountdownPreviewText != null)
+                {
+                    ExportCountdownPreviewText.Text = "Could not save alarm — please try again.";
+                }
             }
         }
 
         private void CopyEpochButton_Click(object sender, RoutedEventArgs e)
         {
             long epoch = new DateTimeOffset(CurrentScrubbedUtc, TimeSpan.Zero).ToUnixTimeSeconds();
-            CopyToClipboardWithFeedback(epoch.ToString(), sender as Button);
+            CopyToClipboardWithFeedback(epoch.ToString(CultureInfo.InvariantCulture), sender as Button);
         }
 
         private void CopyEpochMsButton_Click(object sender, RoutedEventArgs e)
         {
             long epochMs = new DateTimeOffset(CurrentScrubbedUtc, TimeSpan.Zero).ToUnixTimeMilliseconds();
-            CopyToClipboardWithFeedback(epochMs.ToString(), sender as Button);
+            CopyToClipboardWithFeedback(epochMs.ToString(CultureInfo.InvariantCulture), sender as Button);
         }
 
         private void CopyIsoButton_Click(object sender, RoutedEventArgs e)
         {
-            CopyToClipboardWithFeedback(CurrentScrubbedUtc.ToString("yyyy-MM-ddTHH:mm:ssZ"), sender as Button);
+            CopyToClipboardWithFeedback(CurrentScrubbedUtc.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture), sender as Button);
         }
 
         private void CopyDiscordButton_Click(object sender, RoutedEventArgs e)
         {
             long epoch = new DateTimeOffset(CurrentScrubbedUtc, TimeSpan.Zero).ToUnixTimeSeconds();
-            CopyToClipboardWithFeedback($"<t:{epoch}:F>", sender as Button);
+            CopyToClipboardWithFeedback($"<t:{epoch.ToString(CultureInfo.InvariantCulture)}:F>", sender as Button);
         }
 
         private void CopyMeetingSummaryButton_Click(object sender, RoutedEventArgs e)
@@ -262,7 +322,7 @@ namespace Tymra.UI
             var sb = new StringBuilder();
 
             sb.AppendLine("📅 International Meeting Schedule Alignment:");
-            sb.AppendLine($"• UTC Time: {utc:yyyy-MM-dd HH:mm} UTC");
+            sb.AppendLine($"• UTC Time: {utc.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)} UTC");
 
             foreach (var c in cities)
             {
@@ -274,15 +334,33 @@ namespace Tymra.UI
 
         private async void CopyToClipboardWithFeedback(string text, Button? sourceButton)
         {
-            var package = new DataPackage();
-            package.SetText(text);
-            Clipboard.SetContent(package);
-
-            if (sourceButton != null && sourceButton.Content is string original && !original.StartsWith("✓"))
+            string? original = sourceButton?.Content is string s && !s.StartsWith("✓") && !s.StartsWith("⚠") ? s : null;
+            try
             {
-                sourceButton.Content = "✓ Copied";
-                await System.Threading.Tasks.Task.Delay(1500);
-                sourceButton.Content = original;
+                var package = new DataPackage();
+                package.SetText(text);
+                Clipboard.SetContent(package);
+
+                if (sourceButton != null && original != null)
+                {
+                    sourceButton.Content = "✓ Copied";
+                    await System.Threading.Tasks.Task.Delay(1500);
+                    sourceButton.Content = original;
+                }
+            }
+            catch (Exception ex)
+            {
+                AppLogger.LogError("CHRONOS_CLIPBOARD", $"Failed to copy to clipboard: {ex.Message}");
+                if (sourceButton != null && original != null)
+                {
+                    try
+                    {
+                        sourceButton.Content = "⚠ Clipboard busy";
+                        await System.Threading.Tasks.Task.Delay(1500);
+                        sourceButton.Content = original;
+                    }
+                    catch { }
+                }
             }
         }
     }

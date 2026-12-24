@@ -261,6 +261,7 @@ namespace Tymra.UI
             base.OnNavigatedTo(e);
             RestoreAndSyncCitiesFromDb();
             RefreshCityCards(ChronosControl.CurrentScrubbedUtc);
+            ChronosControl.RefreshMatrix();
             _renderTimer.Start();
 
             DateTime lastCheck = MainWindow.Current?.LastNtpCheckUtc ?? DateTime.MinValue;
@@ -298,6 +299,10 @@ namespace Tymra.UI
                 foreach (var p in persisted)
                 {
                     engine.AddCity(p.CityName, p.CountryName, p.CountryCode, p.TimeZoneId, p.Latitude, p.Longitude, p.Id);
+                }
+                if (isInitializedFlag == "false")
+                {
+                    settings?.SetSetting("WorldClock_Initialized", "true");
                 }
             }
             else if (isInitializedFlag == "false")
@@ -375,13 +380,13 @@ namespace Tymra.UI
                 }
                 else if (city.DayDifference > 0)
                 {
-                    dayLabel = $"+{city.DayDifference}d (Tomorrow)";
+                    dayLabel = city.DayDifference == 1 ? "+1d (Tomorrow)" : $"+{city.DayDifference}d";
                     dayBg = TomorrowBgBrush;
                     dayFg = TomorrowTextBrush;
                 }
                 else
                 {
-                    dayLabel = $"{city.DayDifference}d (Yesterday)";
+                    dayLabel = city.DayDifference == -1 ? "-1d (Yesterday)" : $"{city.DayDifference}d";
                     dayBg = YesterdayBgBrush;
                     dayFg = YesterdayTextBrush;
                 }
@@ -420,8 +425,8 @@ namespace Tymra.UI
                 if (!ReferenceEquals(vm.ZoneBackgroundBrush, zoneBrush)) vm.ZoneBackgroundBrush = zoneBrush;
                 if (vm.DstWarningText != dstText) vm.DstWarningText = dstText;
 
-                // Circadian Phase Shift Calculation relative to the user's local system timezone
-                double diffHours = Math.Round((city.UtcOffset - localUtcOffset).TotalHours, 1);
+                // Circadian Phase Shift Calculation relative to the user's local system timezone (wrapped across IDL)
+                double diffHours = Math.Round(WorldClockEngine.WrapCircadianOffsetHours((city.UtcOffset - localUtcOffset).TotalHours), 1);
                 string circadianSummary;
                 double alertness;
                 if (Math.Abs(diffHours) < 0.01)
@@ -492,6 +497,12 @@ namespace Tymra.UI
         {
             if (args.Reason == AutoSuggestionBoxTextChangeReason.UserInput)
             {
+                if (!_cityDatabase.IsLoaded)
+                {
+                    sender.ItemsSource = null;
+                    return;
+                }
+
                 string query = sender.Text.Trim();
                 if (query.Length >= 2)
                 {
@@ -510,6 +521,7 @@ namespace Tymra.UI
             CityRecord? city = args.ChosenSuggestion as CityRecord;
             if (city == null && !string.IsNullOrWhiteSpace(args.QueryText))
             {
+                if (!_cityDatabase.IsLoaded) return;
                 city = _cityDatabase.SearchCities(args.QueryText, 1).FirstOrDefault();
             }
 
@@ -518,7 +530,24 @@ namespace Tymra.UI
                 var engine = MainWindow.Current?.WorldClockEngine;
                 if (engine != null)
                 {
-                    int sortOrder = _cityViewModels.Count;
+                    var existingCities = engine.GetScrubbedCities(ChronosControl.CurrentScrubbedUtc);
+                    bool alreadyPinned = existingCities.Any(c =>
+                        string.Equals(c.CityName, city.CityName, StringComparison.OrdinalIgnoreCase) &&
+                        string.Equals(c.CountryCode, city.CountryCode, StringComparison.OrdinalIgnoreCase) &&
+                        string.Equals(c.TimeZoneId, city.TimeZoneId, StringComparison.OrdinalIgnoreCase));
+
+                    if (alreadyPinned)
+                    {
+                        sender.Text = "";
+                        sender.ItemsSource = null;
+                        return;
+                    }
+
+                    var persisted = _repository?.LoadAllCities();
+                    int sortOrder = (persisted != null && persisted.Count > 0)
+                        ? persisted.Max(c => c.SortOrder) + 1
+                        : 0;
+
                     Guid id = engine.AddCity(city.CityName, city.CountryName, city.CountryCode, city.TimeZoneId, city.Latitude, city.Longitude);
                     _repository?.SaveCity(id, city.CityName, city.CountryName, city.CountryCode, city.TimeZoneId, city.Latitude, city.Longitude, sortOrder);
 
@@ -554,27 +583,26 @@ namespace Tymra.UI
             await RunNtpDiagnosticsAsync();
         }
 
-        private bool _isDiagnosingNtp;
+        private int _ntpRequestVersion;
 
         private async Task RunNtpDiagnosticsAsync()
         {
-            if (_isDiagnosingNtp) return;
-            _isDiagnosingNtp = true;
-
-            NtpProgressRing.Visibility = Visibility.Visible;
-            NtpProgressRing.IsActive = true;
-            NtpRefreshIcon.Visibility = Visibility.Collapsed;
-            CheckNtpButton.IsEnabled = false;
+            int version = ++_ntpRequestVersion;
 
             _ntpCts?.Cancel();
             _ntpCts?.Dispose();
             _ntpCts = new System.Threading.CancellationTokenSource();
             var ct = _ntpCts.Token;
 
+            NtpProgressRing.Visibility = Visibility.Visible;
+            NtpProgressRing.IsActive = true;
+            NtpRefreshIcon.Visibility = Visibility.Collapsed;
+            CheckNtpButton.IsEnabled = false;
+
             try
             {
                 var result = await _ntpEngine.MeasureConsensusAsync(timeoutMs: 2500, cancellationToken: ct);
-                if (ct.IsCancellationRequested) return;
+                if (ct.IsCancellationRequested || version != _ntpRequestVersion) return;
 
                 if (MainWindow.Current != null)
                 {
@@ -586,19 +614,25 @@ namespace Tymra.UI
             }
             catch (OperationCanceledException)
             {
-                // Navigation cancelled the in-flight NTP check
+                // Navigation or a newer request cancelled the in-flight NTP check
             }
             catch (ObjectDisposedException)
             {
                 // CTS disposed during shutdown
             }
+            catch (Exception ex)
+            {
+                AppLogger.LogError("WORLDCLOCK_NTP", $"NTP consensus check failed: {ex.Message}");
+            }
             finally
             {
-                _isDiagnosingNtp = false;
-                NtpProgressRing.IsActive = false;
-                NtpProgressRing.Visibility = Visibility.Collapsed;
-                NtpRefreshIcon.Visibility = Visibility.Visible;
-                CheckNtpButton.IsEnabled = true;
+                if (version == _ntpRequestVersion)
+                {
+                    NtpProgressRing.IsActive = false;
+                    NtpProgressRing.Visibility = Visibility.Collapsed;
+                    NtpRefreshIcon.Visibility = Visibility.Visible;
+                    CheckNtpButton.IsEnabled = true;
+                }
             }
         }
 

@@ -20,12 +20,47 @@ public class BillingCalculatorTests
     }
 
     [Fact]
-    public void CalculateTotalAmount_ComputesCorrectCurrency()
+    public void CalculateExactAmount_RepeatingFractions_AvoidsPrematureRoundingPennyErrors()
     {
-        double hours = 1.5;
-        double rate = 120.00;
+        long start = 1700000000;
 
-        decimal total = BillingCalculator.CalculateTotalAmount(hours, rate);
-        Assert.Equal(180.00m, total);
+        // 20 minutes (1/3 hour) @ $300/hr must be EXACTLY $100.00 (not $99.99 from 0.3333 * 300)
+        Assert.Equal(100.00m, BillingCalculator.CalculateExactAmount(start, start + 1200, 300.00m, RoundingRule.Exact));
+        Assert.Equal(100.00m, BillingCalculator.CalculateExactAmount(start, start + 1200, 300.00, RoundingRule.Exact));
+
+        // 10 minutes (1/6 hour) @ $180/hr must be EXACTLY $30.00 (not $30.01 from 0.1667 * 180)
+        Assert.Equal(30.00m, BillingCalculator.CalculateExactAmount(start, start + 600, 180.00m, RoundingRule.Exact));
+        Assert.Equal(30.00m, BillingCalculator.CalculateExactAmount(start, start + 600, 180.00, RoundingRule.Exact));
+    }
+
+    [Fact]
+    public void CalculateTotalAmount_UsesAwayFromZeroRounding()
+    {
+        Assert.Equal(180.00m, BillingCalculator.CalculateTotalAmount(1.5, 120.00));
+
+        // Banker's rounding (ToEven) would turn 0.005 -> 0.00 and 0.025 -> 0.02; AwayFromZero rounds up
+        Assert.Equal(0.01m, BillingCalculator.CalculateTotalAmount(0.005m, 1.00m));
+        Assert.Equal(0.03m, BillingCalculator.CalculateTotalAmount(0.025m, 1.00m));
+        Assert.Equal(0.03m, BillingCalculator.CalculateTotalAmount(0.025, 1.00));
+    }
+
+    [Fact]
+    public void CalculateAmounts_NonFiniteNegativeAndReversedInputs_ReturnZeroWithoutThrowing()
+    {
+        long start = 1700000000;
+
+        Assert.Equal(0.0, BillingCalculator.CalculateBillableHours(start, start - 60, RoundingRule.Exact));
+        Assert.Equal(0m, BillingCalculator.CalculateBillableHoursDecimal(start, start, RoundingRule.RoundUp, 15));
+
+        Assert.Equal(0.00m, BillingCalculator.CalculateTotalAmount(double.NaN, 100.0));
+        Assert.Equal(0.00m, BillingCalculator.CalculateTotalAmount(1.0, double.PositiveInfinity));
+        Assert.Equal(0.00m, BillingCalculator.CalculateTotalAmount(double.NegativeInfinity, 100.0));
+        Assert.Equal(0.00m, BillingCalculator.CalculateTotalAmount(-2.0, 100.0));
+        Assert.Equal(0.00m, BillingCalculator.CalculateTotalAmount(1e300, 1e10));
+        Assert.Equal(0.00m, BillingCalculator.CalculateTotalAmount(decimal.MaxValue, 10m));
+
+        Assert.Equal(0.00m, BillingCalculator.CalculateExactAmount(start, start + 3600, double.NaN));
+        Assert.Equal(0.00m, BillingCalculator.CalculateExactAmount(start, start + 3600, double.PositiveInfinity));
+        Assert.Equal(0.00m, BillingCalculator.CalculateExactAmount(start, start + 3600, -50m));
     }
 }

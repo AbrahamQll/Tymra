@@ -15,9 +15,9 @@
 
         <TextBlock Grid.Row="0" Text="Flow Focus Overlay" FontSize="11" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
 
-        <StackPanel Grid.Row="1" VerticalAlignment="Center" HorizontalAlignment="Center">
+        <StackPanel Grid.Row="1" VerticalAlignment="Center" HorizontalAlignment="Center" MaxWidth="256">
             <TextBlock x:Name="OverlayTimerText" Text="00:00:00" FontSize="32" FontWeight="Bold" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" HorizontalAlignment="Center"/>
-            <TextBlock x:Name="OverlayTaskText" Text="Focus Session" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" HorizontalAlignment="Center"/>
+            <TextBlock x:Name="OverlayTaskText" Text="Focus Session" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" HorizontalAlignment="Center" TextTrimming="CharacterEllipsis" MaxLines="1"/>
         </StackPanel>
     </Grid>
 </Window>

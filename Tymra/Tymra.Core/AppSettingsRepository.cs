@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Globalization;
 using Microsoft.Data.Sqlite;
 
 namespace Tymra.Core;
@@ -19,6 +20,8 @@ public class AppSettingsRepository
 
     public void SetSetting(string key, string value)
     {
+        ArgumentException.ThrowIfNullOrWhiteSpace(key);
+
         using var connection = DatabaseInitializer.OpenConnection(_connectionString);
 
         using var cmd = connection.CreateCommand();
@@ -36,6 +39,8 @@ public class AppSettingsRepository
 
     public string GetSetting(string key, string defaultValue = "")
     {
+        ArgumentException.ThrowIfNullOrWhiteSpace(key);
+
         using var connection = DatabaseInitializer.OpenConnection(_connectionString);
 
         using var cmd = connection.CreateCommand();
@@ -48,12 +53,12 @@ public class AppSettingsRepository
 
     public int GetIntSetting(string key, int defaultValue = 0)
     {
-        string val = GetSetting(key, defaultValue.ToString());
-        return int.TryParse(val, out int parsed) ? parsed : defaultValue;
+        string val = GetSetting(key, defaultValue.ToString(CultureInfo.InvariantCulture));
+        return int.TryParse(val, NumberStyles.Integer, CultureInfo.InvariantCulture, out int parsed) ? parsed : defaultValue;
     }
 
     public void SetIntSetting(string key, int value)
     {
-        SetSetting(key, value.ToString());
+        SetSetting(key, value.ToString(CultureInfo.InvariantCulture));
     }
 }

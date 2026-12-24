@@ -42,7 +42,10 @@
                     </StackPanel>
                     <StackPanel>
                         <TextBlock Text="Offset from Live" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
-                        <TextBlock x:Name="ScrubOffsetLabel" Text="LIVE (0h)" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,2,0,0" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                        <Grid Margin="0,2,0,0">
+                            <TextBlock x:Name="ScrubOffsetLiveLabel" Text="LIVE (Now)" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"/>
+                            <TextBlock x:Name="ScrubOffsetLabel" Text="" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Visibility="Collapsed"/>
+                        </Grid>
                     </StackPanel>
                 </StackPanel>
             </StackPanel>

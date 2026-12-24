@@ -12,6 +12,7 @@ public enum ClapState
 
 public class ClapDetectorStateMachine
 {
+    private readonly object _lock = new();
     private ClapState _state = ClapState.Idle;
     private DateTime _stateEnteredAt;
     private float _transientPeak = 0f;
@@ -25,71 +26,163 @@ public class ClapDetectorStateMachine
     public double SettleWindowMs { get; set; } = 150;
     public float SettleRatio { get; set; } = 0.35f;
 
-    public ClapState CurrentState => _state;
-    public float BackgroundLevel => _backgroundLevel;
+    public ClapState CurrentState
+    {
+        get
+        {
+            lock (_lock)
+            {
+                return _state;
+            }
+        }
+    }
+
+    public float BackgroundLevel
+    {
+        get
+        {
+            lock (_lock)
+            {
+                return _backgroundLevel;
+            }
+        }
+    }
 
     public event Action? OnClapDetected;
 
     public void ProcessLevel(float level, double threshold, DateTime now)
     {
-        switch (_state)
+        if (!float.IsFinite(level) || !double.IsFinite(threshold))
         {
-            case ClapState.Idle:
-                if (level < _backgroundLevel * 2f)
-                {
-                    _backgroundLevel += (level - _backgroundLevel) * 0.05f;
-                    if (_backgroundLevel < 0.0005f) _backgroundLevel = 0.0005f;
-                }
-
-                bool cooldownOk = (now - _lastClapTime).TotalMilliseconds > 300;
-                float onsetRatio = level / Math.Max(_backgroundLevel, 0.0005f);
-
-                if (cooldownOk && level >= threshold && onsetRatio >= OnsetRatio)
-                {
-                    _state = ClapState.Attack;
-                    _stateEnteredAt = now;
-                    _transientPeak = level;
-                }
-                break;
-
-            case ClapState.Attack:
-                if (level > _transientPeak) _transientPeak = level;
-
-                if (level < _transientPeak * 0.8f)
-                {
-                    _state = ClapState.Decay;
-                    _stateEnteredAt = now;
-                }
-                else if ((now - _stateEnteredAt).TotalMilliseconds > AttackMaxMs)
-                {
-                    _state = ClapState.Idle;
-                }
-                break;
-
-            case ClapState.Decay:
-                if (level < _transientPeak * DecayRatio)
-                {
-                    _state = ClapState.Settle;
-                    _stateEnteredAt = now;
-                }
-                else if ((now - _stateEnteredAt).TotalMilliseconds > DecayMaxMs)
-                {
-                    _state = ClapState.Idle;
-                }
-                break;
-
-            case ClapState.Settle:
-                if (level > _transientPeak * SettleRatio)
-                {
-                    _state = ClapState.Idle;
-                }
-                else if ((now - _stateEnteredAt).TotalMilliseconds > SettleWindowMs)
-                {
-                    _lastClapTime = now;
-                    _state = ClapState.Idle;
-                    OnClapDetected?.Invoke();
-                }
-                break;
+            return;
         }
+
+        if (level < 0f) level = 0f;
+
+        Action? clapHandler = null;
+
+        lock (_lock)
+        {
+            switch (_state)
+            {
+                case ClapState.Idle:
+                {
+                    bool cooldownOk;
+                    if (_lastClapTime == DateTime.MinValue)
+                    {
+                        cooldownOk = true;
+                    }
+                    else
+                    {
+                        double sinceClapMs = (now - _lastClapTime).TotalMilliseconds;
+                        if (sinceClapMs < 0)
+                        {
+                            // Backward wall-clock jump: reset reference instead of freezing cooldown
+                            _lastClapTime = DateTime.MinValue;
+                            cooldownOk = true;
+                        }
+                        else
+                        {
+                            cooldownOk = sinceClapMs > 300;
+                        }
+                    }
+
+                    float onsetRatio = level / Math.Max(_backgroundLevel, 0.0005f);
+
+                    if (cooldownOk && level >= threshold && onsetRatio >= OnsetRatio)
+                    {
+                        _state = ClapState.Attack;
+                        _stateEnteredAt = now;
+                        _transientPeak = level;
+                    }
+                    else
+                    {
+                        // Asymmetric EMA: faster downward/normal tracking (0.05), slow upward tracking (0.01)
+                        // so sustained ambient noise increases adapt smoothly instead of freezing low forever.
+                        float alpha = level <= _backgroundLevel * 2f ? 0.05f : 0.01f;
+                        _backgroundLevel += (level - _backgroundLevel) * alpha;
+                        if (_backgroundLevel < 0.0005f) _backgroundLevel = 0.0005f;
+                    }
+                    break;
+                }
+
+                case ClapState.Attack:
+                {
+                    double elapsedMs = GetSafeElapsedMs(_stateEnteredAt, now, out bool clockMovedBack);
+                    if (clockMovedBack) _stateEnteredAt = now;
+
+                    if (elapsedMs > AttackMaxMs)
+                    {
+                        _state = ClapState.Idle;
+                    }
+                    else if (level > _transientPeak)
+                    {
+                        _transientPeak = level;
+                    }
+                    else if (level < _transientPeak * DecayRatio)
+                    {
+                        // Single-frame fast-decay fallthrough directly to Settle
+                        _state = ClapState.Settle;
+                        _stateEnteredAt = now;
+                    }
+                    else if (level < _transientPeak * 0.8f)
+                    {
+                        _state = ClapState.Decay;
+                        _stateEnteredAt = now;
+                    }
+                    break;
+                }
+
+                case ClapState.Decay:
+                {
+                    double elapsedMs = GetSafeElapsedMs(_stateEnteredAt, now, out bool clockMovedBack);
+                    if (clockMovedBack) _stateEnteredAt = now;
+
+                    if (elapsedMs > DecayMaxMs)
+                    {
+                        _state = ClapState.Idle;
+                    }
+                    else if (level < _transientPeak * DecayRatio)
+                    {
+                        _state = ClapState.Settle;
+                        _stateEnteredAt = now;
+                    }
+                    break;
+                }
+
+                case ClapState.Settle:
+                {
+                    double elapsedMs = GetSafeElapsedMs(_stateEnteredAt, now, out bool clockMovedBack);
+                    if (clockMovedBack) _stateEnteredAt = now;
+
+                    if (elapsedMs > SettleWindowMs)
+                    {
+                        _lastClapTime = now;
+                        _state = ClapState.Idle;
+                        clapHandler = OnClapDetected;
+                    }
+                    else if (level > _transientPeak * SettleRatio)
+                    {
+                        _state = ClapState.Idle;
+                    }
+                    break;
+                }
+            }
+        }
+
+        clapHandler?.Invoke();
     }
-}
+
+    private static double GetSafeElapsedMs(DateTime enteredAt, DateTime now, out bool clockMovedBack)
+    {
+        double elapsedMs = (now - enteredAt).TotalMilliseconds;
+        if (elapsedMs < 0)
+        {
+            clockMovedBack = true;
+            return 0;
+        }
+
+        clockMovedBack = false;
+        return elapsedMs;
+    }
+}

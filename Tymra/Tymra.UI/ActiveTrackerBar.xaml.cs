@@ -57,9 +57,14 @@ namespace Tymra.UI
         {
             if (MainWindow.Current != null)
             {
+                MainWindow.Current.OnActiveEntryExternallyChanged -= HandleExternalActiveEntryChange;
                 MainWindow.Current.OnActiveEntryExternallyChanged += HandleExternalActiveEntryChange;
             }
-            if (IsRunning) _timer.Start();
+            if (IsRunning)
+            {
+                UpdateTimerDisplay();
+                _timer.Start();
+            }
         }
 
         private void ActiveTrackerBar_Unloaded(object sender, RoutedEventArgs e)
@@ -73,7 +78,7 @@ namespace Tymra.UI
 
         private void HandleExternalActiveEntryChange()
         {
-            DispatcherQueue.TryEnqueue(() =>
+            DispatcherQueue?.TryEnqueue(() =>
             {
                 CheckAndRestoreActiveEntry();
                 OnTimerStateChanged?.Invoke(IsRunning);
@@ -87,18 +92,33 @@ namespace Tymra.UI
             var currentSelectedId = (ProjectComboBox.SelectedItem as ProjectDisplayItem)?.Id;
             var list = _repository.GetAllProjects();
 
-            _projects.Clear();
-            foreach (var p in list)
+            _suppressProjectSelectionSideEffects = true;
+            try
             {
-                var brush = new SolidColorBrush(ColorHelper.ParseHexColor(p.ColorHex));
-                string clientText = string.IsNullOrEmpty(p.ClientName) ? "" : $"• {p.ClientName}";
-                _projects.Add(new ProjectDisplayItem(p.Id, p.Name, clientText, p.ColorHex, p.HourlyRate, p.IsBillable, brush));
-            }
+                _projects.Clear();
+                foreach (var p in list)
+                {
+                    var brush = new SolidColorBrush(ColorHelper.ParseHexColor(p.ColorHex));
+                    string clientText = string.IsNullOrEmpty(p.ClientName) ? "" : $"• {p.ClientName}";
+                    _projects.Add(new ProjectDisplayItem(p.Id, p.Name, clientText, p.ColorHex, p.HourlyRate, p.IsBillable, brush));
+                }
 
-            if (_projects.Count > 0)
+                if (_projects.Count > 0)
+                {
+                    if (currentSelectedId.HasValue)
+                    {
+                        var match = _projects.FirstOrDefault(p => p.Id == currentSelectedId.Value);
+                        ProjectComboBox.SelectedItem = match;
+                    }
+                    else if (!IsRunning)
+                    {
+                        ProjectComboBox.SelectedItem = _projects[0];
+                    }
+                }
+            }
+            finally
             {
-                var match = _projects.FirstOrDefault(p => p.Id == currentSelectedId) ?? _projects[0];
-                ProjectComboBox.SelectedItem = match;
+                _suppressProjectSelectionSideEffects = false;
             }
         }
 
@@ -111,7 +131,10 @@ namespace Tymra.UI
             {
                 IsRunning = true;
                 _activeStartUnix = active.StartTimestampUnix;
-                TaskDescriptionInput.Text = active.TaskDescription;
+                if (TaskDescriptionInput.Text != active.TaskDescription)
+                {
+                    TaskDescriptionInput.Text = active.TaskDescription;
+                }
 
                 _suppressProjectSelectionSideEffects = true;
                 try
@@ -119,7 +142,18 @@ namespace Tymra.UI
                     if (active.ProjectId.HasValue)
                     {
                         var match = _projects.FirstOrDefault(p => p.Id == active.ProjectId.Value);
-                        if (match != null) ProjectComboBox.SelectedItem = match;
+                        if (match != null)
+                        {
+                            ProjectComboBox.SelectedItem = match;
+                        }
+                        else
+                        {
+                            ProjectComboBox.SelectedIndex = -1;
+                        }
+                    }
+                    else
+                    {
+                        ProjectComboBox.SelectedIndex = -1;
                     }
                     // Restore entry's exact billable flag AFTER selecting the project
                     BillableToggle.IsChecked = active.IsBillable;
@@ -130,11 +164,14 @@ namespace Tymra.UI
                 }
 
                 SetRunningUI(true);
+                UpdateTimerDisplay();
                 _timer.Start();
             }
             else
             {
                 IsRunning = false;
+                _activeStartUnix = 0;
+                _timer.Stop();
                 SetRunningUI(false);
                 TimerDisplayText.Text = "00:00:00";
             }
@@ -155,7 +192,11 @@ namespace Tymra.UI
                 if (entry.ProjectId.HasValue)
                 {
                     var match = _projects.FirstOrDefault(p => p.Id == entry.ProjectId.Value);
-                    if (match != null) ProjectComboBox.SelectedItem = match;
+                    ProjectComboBox.SelectedItem = match;
+                }
+                else
+                {
+                    ProjectComboBox.SelectedItem = null;
                 }
                 BillableToggle.IsChecked = entry.IsBillable;
             }
@@ -164,7 +205,7 @@ namespace Tymra.UI
                 _suppressProjectSelectionSideEffects = false;
             }
 
-            StartTracking();
+            StartTracking(entry.Tags ?? "", entry.SourceApp ?? "");
         }
 
         private void StartStopButton_Click(object sender, RoutedEventArgs e)
@@ -179,7 +220,7 @@ namespace Tymra.UI
             }
         }
 
-        private void StartTracking()
+        private void StartTracking(string tags = "", string sourceApp = "")
         {
             if (_repository == null) return;
 
@@ -190,10 +231,11 @@ namespace Tymra.UI
             bool isBillable = BillableToggle.IsChecked == true;
             string taskName = string.IsNullOrWhiteSpace(TaskDescriptionInput.Text) ? "Active Task" : TaskDescriptionInput.Text.Trim();
             _activeStartUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-            _repository.StartTimeEntry(projId, projName, taskName, rate, isBillable);
+            _repository.StartTimeEntry(projId, projName, taskName, rate, isBillable, tags, sourceApp);
 
             IsRunning = true;
             SetRunningUI(true);
+            UpdateTimerDisplay();
             _timer.Start();
 
             OnTimerStateChanged?.Invoke(true);
@@ -215,7 +257,41 @@ namespace Tymra.UI
             OnTimerStateChanged?.Invoke(false);
         }
 
+        private void PersistActiveEntryEdits(string? overrideSourceApp = null)
+        {
+            if (!IsRunning || _repository == null) return;
+
+            var active = _repository.GetActiveEntry();
+            if (active == null) return;
+
+            var selectedProject = ProjectComboBox.SelectedItem as ProjectDisplayItem;
+            Guid? projId = selectedProject?.Id;
+            string projName = selectedProject?.Name ?? "General";
+            decimal rate = selectedProject?.HourlyRate ?? 0.0m;
+            bool isBillable = BillableToggle.IsChecked == true;
+            string taskName = string.IsNullOrWhiteSpace(TaskDescriptionInput.Text) ? "Active Task" : TaskDescriptionInput.Text.Trim();
+            string sourceApp = overrideSourceApp ?? active.SourceApp;
+
+            var updated = active with
+            {
+                ProjectId = projId,
+                ProjectName = projName,
+                TaskDescription = taskName,
+                HourlyRate = rate,
+                IsBillable = isBillable,
+                SourceApp = sourceApp
+            };
+
+            _repository.UpdateEntry(updated);
+            MainWindow.Current?.NotifyActiveEntryChanged();
+        }
+
         private void Timer_Tick(object? sender, object e)
+        {
+            UpdateTimerDisplay();
+        }
+
+        private void UpdateTimerDisplay()
         {
             if (IsRunning && _activeStartUnix > 0)
             {
@@ -233,17 +309,27 @@ namespace Tymra.UI
         {
             if (running)
             {
-                // Active Red Stop Button
-                StartStopButton.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 209, 52, 56));
+                // Active Red Stop Button with hover/pressed overrides so it never flashes accent blue
+                var redBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 209, 52, 56));
+                var redHoverBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 184, 43, 46));
+                var redPressedBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 153, 35, 38));
+
+                StartStopButton.Resources["AccentButtonBackground"] = redBrush;
+                StartStopButton.Resources["AccentButtonBackgroundPointerOver"] = redHoverBrush;
+                StartStopButton.Resources["AccentButtonBackgroundPressed"] = redPressedBrush;
+                StartStopButton.Background = redBrush;
                 StartStopGlyph.Glyph = "\uE71A"; // Stop square glyph
-                TimerDisplayText.Foreground = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 209, 52, 56));
+                TimerDisplayText.Foreground = redBrush;
             }
             else
             {
-                // Play Accent Button
-                StartStopButton.Background = (Brush)Application.Current.Resources["AccentFillColorDefaultBrush"];
+                // Restore pure XAML {ThemeResource} and AccentButtonStyle bindings
+                StartStopButton.Resources.Remove("AccentButtonBackground");
+                StartStopButton.Resources.Remove("AccentButtonBackgroundPointerOver");
+                StartStopButton.Resources.Remove("AccentButtonBackgroundPressed");
+                StartStopButton.ClearValue(Control.BackgroundProperty);
                 StartStopGlyph.Glyph = "\uE768"; // Play glyph
-                TimerDisplayText.Foreground = (Brush)Application.Current.Resources["AccentTextFillColorPrimaryBrush"];
+                TimerDisplayText.ClearValue(TextBlock.ForegroundProperty);
             }
         }
 
@@ -259,16 +345,54 @@ namespace Tymra.UI
                 var match = _projects.FirstOrDefault(p => p.Name.Equals(mapping.ProjectName, StringComparison.OrdinalIgnoreCase));
                 if (match != null)
                 {
-                    ProjectComboBox.SelectedItem = match;
+                    _suppressProjectSelectionSideEffects = true;
+                    try
+                    {
+                        ProjectComboBox.SelectedItem = match;
+                        BillableToggle.IsChecked = match.IsBillable;
+                    }
+                    finally
+                    {
+                        _suppressProjectSelectionSideEffects = false;
+                    }
+                }
+
+                if (IsRunning)
+                {
+                    PersistActiveEntryEdits(windowInfo.ProcessName);
                 }
             }
         }
 
         private void TaskDescriptionInput_KeyDown(object sender, KeyRoutedEventArgs e)
         {
-            if (e.Key == Windows.System.VirtualKey.Enter && !IsRunning)
+            if (e.Key == Windows.System.VirtualKey.Enter)
             {
-                StartTracking();
+                if (!IsRunning)
+                {
+                    StartTracking();
+                }
+                else
+                {
+                    PersistActiveEntryEdits();
+                }
+            }
+        }
+
+        private void TaskDescriptionInput_LostFocus(object sender, RoutedEventArgs e)
+        {
+            if (IsRunning)
+            {
+                PersistActiveEntryEdits();
+            }
+        }
+
+        private void BillableToggle_Click(object sender, RoutedEventArgs e)
+        {
+            if (_suppressProjectSelectionSideEffects) return;
+            if (IsRunning)
+            {
+                PersistActiveEntryEdits();
             }
         }
 
@@ -278,6 +402,11 @@ namespace Tymra.UI
             if (ProjectComboBox.SelectedItem is ProjectDisplayItem selected)
             {
                 BillableToggle.IsChecked = selected.IsBillable;
+            }
+
+            if (IsRunning)
+            {
+                PersistActiveEntryEdits();
             }
         }
 

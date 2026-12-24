@@ -1,5 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Diagnostics;
+using System.Globalization;
 using System.Linq;
 
 namespace Tymra.Core;
@@ -64,10 +66,10 @@ public class WorldClockEngine
         public PinnedCity(Guid id, string cityName, string countryName, string countryCode, string timeZoneId, double latitude, double longitude)
         {
             Id = id;
-            CityName = cityName;
-            CountryName = countryName;
-            CountryCode = countryCode;
-            TimeZoneId = timeZoneId;
+            CityName = cityName ?? "";
+            CountryName = countryName ?? "";
+            CountryCode = countryCode ?? "";
+            TimeZoneId = timeZoneId ?? "UTC";
             Latitude = latitude;
             Longitude = longitude;
         }
@@ -105,12 +107,13 @@ public class WorldClockEngine
 
     public IReadOnlyList<WorldCityItem> GetScrubbedCities(DateTime referenceUtc)
     {
+        DateTime utcRef = NormalizeToUtc(referenceUtc);
         lock (_lock)
         {
-            var list = new List<WorldCityItem>();
+            var list = new List<WorldCityItem>(_cities.Count);
             foreach (var city in _cities.Values)
             {
-                list.Add(EvaluateCity(city, referenceUtc));
+                list.Add(EvaluateCity(city, utcRef));
             }
             return list;
         }
@@ -118,15 +121,18 @@ public class WorldClockEngine
 
     public IReadOnlyList<OverlapHourSlot> CalculateGlobalOverlapMatrix(DateTime startUtc, int totalHours = 24)
     {
+        DateTime utcStart = NormalizeToUtc(startUtc);
+        int clampedHours = Math.Max(0, totalHours);
+
         lock (_lock)
         {
-            var slots = new List<OverlapHourSlot>();
+            var slots = new List<OverlapHourSlot>(clampedHours);
             var cities = _cities.Values.ToList();
 
-            for (int h = 0; h < totalHours; h++)
+            for (int h = 0; h < clampedHours; h++)
             {
-                DateTime currentUtc = startUtc.AddHours(h);
-                var citySnapshots = new List<(Guid CityId, string CityName, DateTime CityTime, WorkOverlapZone Zone, string ZoneColorHex)>();
+                DateTime currentUtc = utcStart.AddHours(h);
+                var citySnapshots = new List<(Guid CityId, string CityName, DateTime CityTime, WorkOverlapZone Zone, string ZoneColorHex)>(cities.Count);
 
                 bool hasSleepConflict = false;
                 bool hasHolidayConflict = false;
@@ -167,7 +173,7 @@ public class WorldClockEngine
                     desc = "Holiday Conflict";
                     color = "#FFB900";
                 }
-                else if (greenCount >= (cities.Count + 1) / 2)
+                else if (greenCount == cities.Count)
                 {
                     status = MatrixOverlapStatus.GoldenOverlap;
                     desc = "Golden Window (Mutual Core Business Hours)";
@@ -182,7 +188,7 @@ public class WorldClockEngine
 
                 slots.Add(new OverlapHourSlot(
                     SlotUtc: currentUtc,
-                    FormattedUtcTime: currentUtc.ToString("HH:mm UTC"),
+                    FormattedUtcTime: currentUtc.ToString("HH:mm 'UTC'", CultureInfo.InvariantCulture),
                     Status: status,
                     StatusDescription: desc,
                     StatusColorHex: color,
@@ -194,8 +200,24 @@ public class WorldClockEngine
         }
     }
 
+    public static double WrapCircadianOffsetHours(double rawDiffHours)
+    {
+        if (!double.IsFinite(rawDiffHours)) return 0.0;
+
+        double wrapped = (((rawDiffHours + 12.0) % 24.0) + 24.0) % 24.0 - 12.0;
+        // Map -12.0 to +12.0 so canonical range is (-12h, +12h]
+        if (Math.Abs(wrapped + 12.0) < 1e-9)
+        {
+            wrapped = 12.0;
+        }
+
+        return Math.Round(wrapped, 2);
+    }
+
     public CircadianShiftInfo? CalculateCircadianPhaseShift(Guid homeCityId, Guid targetCityId, DateTime referenceUtc)
     {
+        DateTime utcRef = NormalizeToUtc(referenceUtc);
+
         lock (_lock)
         {
             if (!_cities.TryGetValue(homeCityId, out var home) || !_cities.TryGetValue(targetCityId, out var target))
@@ -206,11 +228,11 @@ public class WorldClockEngine
             var homeTz = ResolveTimeZone(home.TimeZoneId);
             var targetTz = ResolveTimeZone(target.TimeZoneId);
 
-            DateTime homeTime = TimeZoneInfo.ConvertTimeFromUtc(referenceUtc, homeTz);
-            DateTime targetTime = TimeZoneInfo.ConvertTimeFromUtc(referenceUtc, targetTz);
+            DateTime homeTime = TimeZoneInfo.ConvertTimeFromUtc(utcRef, homeTz);
+            TimeSpan rawOffsetDiff = targetTz.GetUtcOffset(utcRef) - homeTz.GetUtcOffset(utcRef);
 
-            TimeSpan offsetDiff = targetTz.GetUtcOffset(referenceUtc) - homeTz.GetUtcOffset(referenceUtc);
-            double diffHours = Math.Round(offsetDiff.TotalHours, 1);
+            double wrappedHours = WrapCircadianOffsetHours(rawOffsetDiff.TotalHours);
+            double diffHours = Math.Round(wrappedHours, 1);
 
             string direction;
             double absHours = Math.Abs(diffHours);
@@ -237,10 +259,10 @@ public class WorldClockEngine
             }
 
             DateTime homeMelatoninTime = homeTime.Date.AddHours(21);
-            DateTime targetMelatoninTime = homeMelatoninTime.Add(offsetDiff);
+            DateTime targetMelatoninTime = homeMelatoninTime.Add(rawOffsetDiff);
 
             DateTime homePeakAlertness = homeTime.Date.AddHours(10);
-            DateTime targetPeakAlertness = homePeakAlertness.Add(offsetDiff);
+            DateTime targetPeakAlertness = homePeakAlertness.Add(rawOffsetDiff);
 
             return new CircadianShiftInfo(
                 HomeCityName: home.CityName,
@@ -248,8 +270,8 @@ public class WorldClockEngine
                 TimeDifferenceHours: diffHours,
                 EstimatedAdaptationDays: adaptationDays,
                 Direction: direction,
-                MelatoninOnsetLocal: targetMelatoninTime.ToString("h:mm tt"),
-                PeakCognitiveAlertnessLocal: targetPeakAlertness.ToString("h:mm tt"),
+                MelatoninOnsetLocal: targetMelatoninTime.ToString("h:mm tt", CultureInfo.InvariantCulture),
+                PeakCognitiveAlertnessLocal: targetPeakAlertness.ToString("h:mm tt", CultureInfo.InvariantCulture),
                 AdaptationAdvice: advice
             );
         }
@@ -257,23 +279,42 @@ public class WorldClockEngine
 
     public static string? GetUpcomingDstTransition(TimeZoneInfo tz, DateTime referenceUtc)
     {
+        if (tz == null) return null;
+
         try
         {
-            bool currentDst = tz.IsDaylightSavingTime(referenceUtc);
+            DateTime utcRef = NormalizeToUtc(referenceUtc);
+            TimeSpan currentOffset = tz.GetUtcOffset(utcRef);
 
-            for (int d = 1; d <= 30; d++)
+            const int maxHours = 30 * 24;
+            for (int h = 1; h <= maxHours; h++)
             {
-                DateTime checkUtc = referenceUtc.AddDays(d);
-                bool futureDst = tz.IsDaylightSavingTime(checkUtc);
+                DateTime checkUtc = utcRef.AddHours(h);
+                TimeSpan futureOffset = tz.GetUtcOffset(checkUtc);
 
-                if (currentDst != futureDst)
+                if (futureOffset != currentOffset)
                 {
-                    string transitionType = futureDst ? "DST Starts (+1h)" : "DST Ends (-1h)";
-                    if (d == 1)
+                    TimeSpan delta = futureOffset - currentOffset;
+                    string sign = delta > TimeSpan.Zero ? "+" : "-";
+                    TimeSpan absDelta = delta.Duration();
+
+                    string deltaLabel = absDelta.Minutes == 0
+                        ? $"{sign}{(int)absDelta.TotalHours}h"
+                        : (int)absDelta.TotalHours == 0
+                            ? $"{sign}{absDelta.Minutes}m"
+                            : $"{sign}{(int)absDelta.TotalHours}h {absDelta.Minutes}m";
+
+                    string transitionType = delta > TimeSpan.Zero
+                        ? $"DST Starts ({deltaLabel})"
+                        : $"DST Ends ({deltaLabel})";
+
+                    if (h <= 24)
                     {
                         return $"⚠️ Changes clock within 24h ({transitionType})";
                     }
-                    return $"⚠️ Changes clock in {d} day{(d > 1 ? "s" : "")} ({transitionType})";
+
+                    int days = h / 24;
+                    return $"⚠️ Changes clock in {days} day{(days > 1 ? "s" : "")} ({transitionType})";
                 }
             }
         }
@@ -282,21 +323,21 @@ public class WorldClockEngine
         return null;
     }
 
-    private static WorldCityItem EvaluateCity(PinnedCity city, DateTime referenceUtc)
+    private static WorldCityItem EvaluateCity(PinnedCity city, DateTime utcRef)
     {
         var tz = ResolveTimeZone(city.TimeZoneId);
 
-        DateTime cityLocal = TimeZoneInfo.ConvertTimeFromUtc(referenceUtc, tz);
-        DateTime systemLocal = referenceUtc.ToLocalTime();
+        DateTime cityLocal = TimeZoneInfo.ConvertTimeFromUtc(utcRef, tz);
+        DateTime systemLocal = utcRef.ToLocalTime();
 
         TimeSpan offsetFromLocal = cityLocal - systemLocal;
-        TimeSpan utcOffset = tz.GetUtcOffset(referenceUtc);
+        TimeSpan utcOffset = tz.GetUtcOffset(utcRef);
 
         int dayDiff = (cityLocal.Date - systemLocal.Date).Days;
 
-        var solar = SolarCalculator.Calculate(city.Latitude, city.Longitude, referenceUtc);
+        var solar = SolarCalculator.Calculate(city.Latitude, city.Longitude, utcRef);
         var workday = WorkweekIntelligence.Evaluate(cityLocal, city.CountryCode);
-        string? dstAlert = GetUpcomingDstTransition(tz, referenceUtc);
+        string? dstAlert = GetUpcomingDstTransition(tz, utcRef);
 
         return new WorldCityItem(
             Id: city.Id,
@@ -314,6 +355,16 @@ public class WorldClockEngine
             WorkdayInfo: workday,
             UpcomingDstAlert: dstAlert
         );
+    }
+
+    private static DateTime NormalizeToUtc(DateTime dateTime)
+    {
+        return dateTime.Kind switch
+        {
+            DateTimeKind.Utc => dateTime,
+            DateTimeKind.Local => dateTime.ToUniversalTime(),
+            _ => DateTime.SpecifyKind(dateTime, DateTimeKind.Utc)
+        };
     }
 
     public static string FormatOffsetLabel(TimeSpan offsetFromLocal, TimeSpan utcOffset)
@@ -340,15 +391,33 @@ public class WorldClockEngine
         return $"{utcPart} · {diffText}";
     }
 
-    public static TimeZoneInfo ResolveTimeZone(string timeZoneId)
+    public static bool TryResolveTimeZone(string? timeZoneId, out TimeZoneInfo timeZone)
     {
-        try
+        if (!string.IsNullOrWhiteSpace(timeZoneId))
         {
-            return TimeZoneInfo.FindSystemTimeZoneById(timeZoneId);
+            try
+            {
+                timeZone = TimeZoneInfo.FindSystemTimeZoneById(timeZoneId.Trim());
+                return true;
+            }
+            catch
+            {
+                // Fall through to UTC fallback
+            }
         }
-        catch
+
+        timeZone = TimeZoneInfo.Utc;
+        return false;
+    }
+
+    public static TimeZoneInfo ResolveTimeZone(string? timeZoneId)
+    {
+        if (TryResolveTimeZone(timeZoneId, out var tz))
         {
-            return TimeZoneInfo.Utc;
+            return tz;
         }
+
+        Debug.WriteLine($"[WorldClockEngine] Unrecognized TimeZoneId '{timeZoneId}', falling back to UTC.");
+        return TimeZoneInfo.Utc;
     }
 }

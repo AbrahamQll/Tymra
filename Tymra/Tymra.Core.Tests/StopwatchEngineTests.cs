@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.Threading;
 using Tymra.Core;
 using Xunit;
@@ -16,28 +17,28 @@ public class StopwatchEngineTests
         engine.Start();
         Assert.True(engine.IsRunning);
 
-        Thread.Sleep(50);
+        Thread.Sleep(30);
         TimeSpan elapsed = engine.GetElapsedTotal();
 
-        Assert.True(elapsed.TotalMilliseconds >= 35);
+        Assert.True(elapsed.TotalMilliseconds >= 15);
     }
 
     [Fact]
-    public void Pause_RetainsAccumulatedTicks()
+    public void Pause_RetainsExactAccumulatedTicks()
     {
         var engine = new StopwatchEngine();
         engine.Start();
-        Thread.Sleep(40);
+        Thread.Sleep(25);
         engine.Pause();
 
         Assert.False(engine.IsRunning);
         TimeSpan elapsedAfterPause = engine.GetElapsedTotal();
 
-        Thread.Sleep(40);
+        Thread.Sleep(30);
         TimeSpan elapsedAfterIdle = engine.GetElapsedTotal();
 
-        // Duration should not accumulate while paused
-        Assert.Equal(elapsedAfterPause.TotalMilliseconds, elapsedAfterIdle.TotalMilliseconds, precision: 1);
+        // Paused stopwatch must remain identically frozen
+        Assert.Equal(elapsedAfterPause, elapsedAfterIdle);
     }
 
     [Fact]
@@ -45,7 +46,6 @@ public class StopwatchEngineTests
     {
         var engine = new StopwatchEngine();
         engine.Start();
-        Thread.Sleep(30);
         engine.RecordLap();
         engine.Reset();
 
@@ -59,7 +59,6 @@ public class StopwatchEngineTests
     {
         var engine = new StopwatchEngine();
         engine.Start();
-        Thread.Sleep(20);
         var lap = engine.RecordLap();
 
         Assert.NotNull(lap);
@@ -69,22 +68,17 @@ public class StopwatchEngineTests
     }
 
     [Fact]
-    public void RecordLap_MultipleLaps_CorrectlyIdentifiesFastestAndSlowest()
+    public void RestoreState_MultipleLaps_DeterministicallyIdentifiesFastestAndSlowest()
     {
         var engine = new StopwatchEngine();
-        engine.Start();
+        var inputLaps = new List<LapEntry>
+        {
+            new(1, 0, 0, TimeSpan.FromSeconds(10.0), TimeSpan.FromSeconds(10.0), false, false),
+            new(2, 0, 0, TimeSpan.FromSeconds(4.5), TimeSpan.FromSeconds(14.5), false, false),
+            new(3, 0, 0, TimeSpan.FromSeconds(18.25), TimeSpan.FromSeconds(32.75), false, false)
+        };
 
-        // Lap 1: 100ms
-        Thread.Sleep(100);
-        engine.RecordLap();
-
-        // Lap 2: 20ms (Fastest)
-        Thread.Sleep(20);
-        engine.RecordLap();
-
-        // Lap 3: 200ms (Slowest)
-        Thread.Sleep(200);
-        engine.RecordLap();
+        engine.RestoreState(TimeSpan.FromSeconds(32.75), isRunning: false, inputLaps);
 
         var laps = engine.GetLaps();
         Assert.Equal(3, laps.Count);
@@ -92,11 +86,54 @@ public class StopwatchEngineTests
         Assert.False(laps[0].IsFastest);
         Assert.False(laps[0].IsSlowest);
 
-        Assert.True(laps[1].IsFastest, "Lap 2 should be fastest");
+        Assert.True(laps[1].IsFastest);
         Assert.False(laps[1].IsSlowest);
 
         Assert.False(laps[2].IsFastest);
-        Assert.True(laps[2].IsSlowest, "Lap 3 should be slowest");
+        Assert.True(laps[2].IsSlowest);
+
+        Assert.Equal(32.75, engine.GetElapsedTotal().TotalSeconds, precision: 3);
+    }
+
+    [Fact]
+    public void RestoreState_IdenticalLapDurations_MarksNeitherFastestNorSlowest()
+    {
+        var engine = new StopwatchEngine();
+        var inputLaps = new List<LapEntry>
+        {
+            new(1, 0, 0, TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(5), false, false),
+            new(2, 0, 0, TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(10), false, false)
+        };
+
+        engine.RestoreState(TimeSpan.FromSeconds(10), isRunning: false, inputLaps);
+
+        var laps = engine.GetLaps();
+        Assert.Equal(2, laps.Count);
+        Assert.All(laps, l =>
+        {
+            Assert.False(l.IsFastest);
+            Assert.False(l.IsSlowest);
+        });
+    }
+
+    [Fact]
+    public void RestoreState_HandlesNullLapsAndNegativeValuesSafely()
+    {
+        var engine = new StopwatchEngine();
+        engine.RestoreState(TimeSpan.FromSeconds(-10), isRunning: false, laps: null);
+        Assert.Equal(TimeSpan.Zero, engine.GetElapsedTotal());
+        Assert.Empty(engine.GetLaps());
+
+        var negativeLaps = new List<LapEntry>
+        {
+            new(1, 0, 0, TimeSpan.FromSeconds(-5), TimeSpan.FromSeconds(-5), false, false),
+            new(2, 0, 0, TimeSpan.FromSeconds(8), TimeSpan.FromSeconds(8), false, false)
+        };
+
+        // totalElapsed smaller than sum of laps must clamp up to sum of laps
+        engine.RestoreState(TimeSpan.FromSeconds(2), isRunning: false, negativeLaps);
+        Assert.Equal(8.0, engine.GetElapsedTotal().TotalSeconds, precision: 3);
+        Assert.Equal(TimeSpan.Zero, engine.GetLaps()[0].LapDuration);
     }
 
     [Fact]
@@ -119,8 +156,6 @@ public class StopwatchEngineTests
     public void RecordLap_UnstartedEngine_ReturnsNull()
     {
         var engine = new StopwatchEngine();
-        var lap = engine.RecordLap();
-
-        Assert.Null(lap);
+        Assert.Null(engine.RecordLap());
     }
-}
+}

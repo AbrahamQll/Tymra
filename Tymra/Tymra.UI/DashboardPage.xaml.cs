@@ -54,6 +54,7 @@ namespace Tymra.UI
         private readonly ObservableCollection<HeatmapCellDisplayItem> _heatmapCells = new();
         private readonly ObservableCollection<WeeklyBarChartDisplayItem> _weeklyBarChart = new();
         private readonly ObservableCollection<ProjectBreakdownDisplayItem> _projectBreakdowns = new();
+        private bool? _lastRenderedHeatmapDark;
 
         public DashboardPage()
         {
@@ -65,10 +66,51 @@ namespace Tymra.UI
             WeeklyBarChartControl.ItemsSource = _weeklyBarChart;
             ProjectBreakdownListView.ItemsSource = _projectBreakdowns;
 
+            this.Loaded += DashboardPage_Loaded;
+            this.Unloaded += DashboardPage_Unloaded;
+
             TopTrackerBar.OnTimerStateChanged += isRunning =>
             {
                 DispatcherQueue.TryEnqueue(RefreshDashboard);
             };
+        }
+
+        private void DashboardPage_Loaded(object sender, RoutedEventArgs e)
+        {
+            this.ActualThemeChanged -= DashboardPage_ActualThemeChanged;
+            this.ActualThemeChanged += DashboardPage_ActualThemeChanged;
+
+            if (_lastRenderedHeatmapDark != IsEffectiveDarkTheme())
+            {
+                RefreshDashboard();
+            }
+        }
+
+        private void DashboardPage_Unloaded(object sender, RoutedEventArgs e)
+        {
+            this.ActualThemeChanged -= DashboardPage_ActualThemeChanged;
+        }
+
+        private void DashboardPage_ActualThemeChanged(FrameworkElement sender, object args)
+        {
+            RefreshDashboard();
+        }
+
+        private bool IsEffectiveDarkTheme()
+        {
+            ElementTheme effective = this.ActualTheme;
+            if (effective == ElementTheme.Default && MainWindow.Current?.Content is FrameworkElement root)
+            {
+                effective = root.ActualTheme;
+            }
+            return effective == ElementTheme.Dark ||
+                   (effective == ElementTheme.Default && Application.Current.RequestedTheme == ApplicationTheme.Dark);
+        }
+
+        private static long LocalDateToUnixSeconds(DateTime localTime)
+        {
+            DateTime safeLocal = AlarmEngine.ResolveValidLocalTime(localTime, DateTimeKind.Local);
+            return new DateTimeOffset(safeLocal).ToUnixTimeSeconds();
         }
 
         protected override void OnNavigatedTo(NavigationEventArgs e)
@@ -84,8 +126,15 @@ namespace Tymra.UI
             var repo = MainWindow.Current?.WorkRepository;
             if (repo == null) return;
 
-            long endUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds() + 86400;
-            long startUnix = endUnix - (120L * 86400);
+            DateTime today = DateTime.Now.Date;
+            int diffToSat = (7 + (today.DayOfWeek - DayOfWeek.Saturday)) % 7;
+            DateTime currentWeekStart = today.AddDays(-diffToSat);
+            DateTime currentWeekEndExclusive = currentWeekStart.AddDays(7);
+
+            long currentWeekEndUnix = LocalDateToUnixSeconds(currentWeekEndExclusive) - 1;
+            long nowPlus24h = DateTimeOffset.UtcNow.ToUnixTimeSeconds() + 86400;
+            long endUnix = Math.Max(nowPlus24h, currentWeekEndUnix);
+            long startUnix = LocalDateToUnixSeconds(today.AddDays(-119));
 
             var clients = repo.GetAllClients().ToDictionary(c => c.Id, c => string.IsNullOrWhiteSpace(c.CurrencySymbol) ? "$" : c.CurrencySymbol);
             var projCurrencies = repo.GetAllProjects().ToDictionary(
@@ -96,7 +145,7 @@ namespace Tymra.UI
             var metrics = WorkAnalyticsEngine.ComputeDashboardMetrics(entries, "$");
 
             var currencyTotals = new Dictionary<string, decimal>();
-            foreach (var entry in entries.Where(e => e.IsBillable))
+            foreach (var entry in entries.Where(e => e.IsBillable && e.EarnedAmount > 0m))
             {
                 string sym = (entry.ProjectId.HasValue && projCurrencies.TryGetValue(entry.ProjectId.Value, out var c)) ? c : "$";
                 currencyTotals[sym] = currencyTotals.GetValueOrDefault(sym) + entry.EarnedAmount;
@@ -119,19 +168,16 @@ namespace Tymra.UI
             }
             EmptyRecentEntriesText.Visibility = _recentEntries.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
 
-            // 3. Last 7 Days Mini-Series
+            // 3. Last 7 Days Mini-Series (derived from metrics.HeatmapSlots so day-splitting & snapshot match KPIs and Weekly Workload)
             _last7Days.Clear();
-            DateTime today = DateTime.Now.Date;
-            var last7Entries = entries.Where(e => DateTimeOffset.FromUnixTimeSeconds(e.StartTimestampUnix).ToLocalTime().Date >= today.AddDays(-6)).ToList();
+            var heatmapByDate = metrics.HeatmapSlots.ToDictionary(s => s.Date.Date, s => s.Duration.TotalSeconds);
 
             double maxDaySec = 1.0;
             var dayDurations = new Dictionary<DateTime, double>();
             for (int i = 0; i < 7; i++)
             {
                 DateTime d = today.AddDays(-i);
-                double sec = last7Entries
-                    .Where(e => DateTimeOffset.FromUnixTimeSeconds(e.StartTimestampUnix).ToLocalTime().Date == d)
-                    .Sum(e => e.Duration.TotalSeconds);
+                double sec = heatmapByDate.TryGetValue(d, out double val) ? val : 0.0;
                 dayDurations[d] = sec;
                 if (sec > maxDaySec) maxDaySec = sec;
             }
@@ -155,7 +201,8 @@ namespace Tymra.UI
 
             // 4. GitHub-Style Activity Heatmap Grid
             _heatmapCells.Clear();
-            bool isDark = ActualTheme == ElementTheme.Dark || (ActualTheme == ElementTheme.Default && Application.Current.RequestedTheme == ApplicationTheme.Dark);
+            bool isDark = IsEffectiveDarkTheme();
+            _lastRenderedHeatmapDark = isDark;
             Brush emptyCellBrush = new SolidColorBrush(isDark
                 ? Windows.UI.Color.FromArgb(24, 255, 255, 255)
                 : Windows.UI.Color.FromArgb(24, 0, 0, 0));
@@ -189,8 +236,7 @@ namespace Tymra.UI
             _projectBreakdowns.Clear();
             foreach (var p in metrics.ProjectSummaries)
             {
-                var sample = entries.FirstOrDefault(e => (string.IsNullOrWhiteSpace(e.ProjectName) ? "General" : e.ProjectName) == p.ProjectName);
-                string sym = (sample?.ProjectId.HasValue == true && projCurrencies.TryGetValue(sample.ProjectId.Value, out var c)) ? c : "$";
+                string sym = (p.ProjectId.HasValue && projCurrencies.TryGetValue(p.ProjectId.Value, out var c)) ? c : "$";
                 var brush = new SolidColorBrush(ColorHelper.ParseHexColor(p.ColorHex));
                 string cost = p.TotalAmount > 0 ? $"{sym}{p.TotalAmount:N2}" : "--";
                 _projectBreakdowns.Add(new ProjectBreakdownDisplayItem(p.ProjectName, cost, p.FormattedDuration, p.Percentage, $"{p.Percentage:F1}%", brush));

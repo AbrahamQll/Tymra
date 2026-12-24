@@ -1,6 +1,8 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
+using System.Net;
 using System.Text;
 
 namespace Tymra.Core;
@@ -17,58 +19,70 @@ public record InvoiceData(
     RoundingRule Rule = RoundingRule.RoundUp,
     int RoundingIntervalMinutes = 15,
     decimal TaxRatePercent = 0.0m,
-    string CurrencySymbol = "$"
+    string CurrencySymbol = "$",
+    IReadOnlyList<WorkTimeEntry>? WorkLineItems = null
 );
 
 public static class InvoiceExporter
 {
     public static string GenerateHtmlInvoice(InvoiceData invoice)
     {
+        ArgumentNullException.ThrowIfNull(invoice);
+
         var sb = new StringBuilder();
-        string currencyEscaped = System.Net.WebUtility.HtmlEncode(string.IsNullOrWhiteSpace(invoice.CurrencySymbol) ? "$" : invoice.CurrencySymbol);
+        string currencyEscaped = WebUtility.HtmlEncode(string.IsNullOrWhiteSpace(invoice.CurrencySymbol) ? "$" : invoice.CurrencySymbol);
+        long nowUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
 
         decimal subtotal = 0.00m;
         var lineItemHtml = new StringBuilder();
 
-        foreach (var entry in invoice.LineItems)
+        if (invoice.WorkLineItems != null)
         {
-            if (!entry.IsBillable) continue;
+            foreach (var entry in invoice.WorkLineItems)
+            {
+                if (entry == null || !entry.IsBillable) continue;
 
-            long endUnix = entry.EndTimestampUnix ?? DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-            double hours = BillingCalculator.CalculateBillableHours(entry.StartTimestampUnix, endUnix, invoice.Rule, invoice.RoundingIntervalMinutes);
-            decimal lineTotal = BillingCalculator.CalculateTotalAmount(hours, entry.HourlyRate);
-            subtotal += lineTotal;
+                long endUnix = entry.EndTimestampUnix ?? nowUnix;
+                double hours = BillingCalculator.CalculateBillableHours(entry.StartTimestampUnix, endUnix, invoice.Rule, invoice.RoundingIntervalMinutes);
+                decimal lineTotal = BillingCalculator.CalculateExactAmount(entry.StartTimestampUnix, endUnix, entry.HourlyRate, invoice.Rule, invoice.RoundingIntervalMinutes);
+                subtotal += lineTotal;
 
-            string projectNameEscaped = System.Net.WebUtility.HtmlEncode(entry.ProjectName);
-            string taskNameEscaped = System.Net.WebUtility.HtmlEncode(entry.TaskName);
+                AppendLineItemRow(lineItemHtml, entry.ProjectName, entry.TaskDescription, hours, entry.HourlyRate.ToString("F2", CultureInfo.InvariantCulture), lineTotal, currencyEscaped);
+            }
+        }
+        else if (invoice.LineItems != null)
+        {
+            foreach (var entry in invoice.LineItems)
+            {
+                if (entry == null || !entry.IsBillable) continue;
 
-            string hoursStr = hours.ToString("F2", System.Globalization.CultureInfo.InvariantCulture);
-            string rateStr = entry.HourlyRate.ToString("F2", System.Globalization.CultureInfo.InvariantCulture);
-            string lineTotalStr = lineTotal.ToString("F2", System.Globalization.CultureInfo.InvariantCulture);
+                long endUnix = entry.EndTimestampUnix ?? nowUnix;
+                double hours = BillingCalculator.CalculateBillableHours(entry.StartTimestampUnix, endUnix, invoice.Rule, invoice.RoundingIntervalMinutes);
+                decimal lineTotal = BillingCalculator.CalculateExactAmount(entry.StartTimestampUnix, endUnix, entry.HourlyRate, invoice.Rule, invoice.RoundingIntervalMinutes);
+                subtotal += lineTotal;
 
-            lineItemHtml.Append($$"""
-                <tr>
-                    <td><strong>{{projectNameEscaped}}</strong> - {{taskNameEscaped}}</td>
-                    <td class="text-right">{{hoursStr}} hrs</td>
-                    <td class="text-right">{{currencyEscaped}}{{rateStr}}</td>
-                    <td class="text-right">{{currencyEscaped}}{{lineTotalStr}}</td>
-                </tr>
-                """);
+                double safeRate = double.IsFinite(entry.HourlyRate) ? entry.HourlyRate : 0.0;
+                AppendLineItemRow(lineItemHtml, entry.ProjectName, entry.TaskName, hours, safeRate.ToString("F2", CultureInfo.InvariantCulture), lineTotal, currencyEscaped);
+            }
         }
 
-        decimal taxAmount = Math.Round(subtotal * (invoice.TaxRatePercent / 100.0m), 2);
+        decimal effectiveTaxRate = Math.Max(0.0m, invoice.TaxRatePercent);
+        decimal taxAmount = Math.Round(subtotal * (effectiveTaxRate / 100.0m), 2, MidpointRounding.AwayFromZero);
         decimal grandTotal = subtotal + taxAmount;
 
-        string subtotalStr = subtotal.ToString("F2", System.Globalization.CultureInfo.InvariantCulture);
-        string taxRateStr = invoice.TaxRatePercent.ToString("F1", System.Globalization.CultureInfo.InvariantCulture);
-        string taxAmountStr = taxAmount.ToString("F2", System.Globalization.CultureInfo.InvariantCulture);
-        string grandTotalStr = grandTotal.ToString("F2", System.Globalization.CultureInfo.InvariantCulture);
+        string subtotalStr = subtotal.ToString("F2", CultureInfo.InvariantCulture);
+        string taxRateStr = effectiveTaxRate.ToString("0.0##", CultureInfo.InvariantCulture);
+        string taxAmountStr = taxAmount.ToString("F2", CultureInfo.InvariantCulture);
+        string grandTotalStr = grandTotal.ToString("F2", CultureInfo.InvariantCulture);
 
-        string invNumberEscaped = System.Net.WebUtility.HtmlEncode(invoice.InvoiceNumber);
-        string providerNameEscaped = System.Net.WebUtility.HtmlEncode(invoice.ProviderName);
-        string providerAddressEscaped = System.Net.WebUtility.HtmlEncode(invoice.ProviderAddress ?? "").Replace("\n", "<br>");
-        string clientNameEscaped = System.Net.WebUtility.HtmlEncode(invoice.ClientName);
-        string clientAddressEscaped = System.Net.WebUtility.HtmlEncode(invoice.ClientAddress ?? "").Replace("\n", "<br>");
+        string invoiceDateStr = invoice.InvoiceDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        string dueDateStr = invoice.DueDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+
+        string invNumberEscaped = WebUtility.HtmlEncode(invoice.InvoiceNumber ?? "");
+        string providerNameEscaped = WebUtility.HtmlEncode(invoice.ProviderName ?? "");
+        string providerAddressEscaped = FormatHtmlMultiline(invoice.ProviderAddress);
+        string clientNameEscaped = WebUtility.HtmlEncode(invoice.ClientName ?? "");
+        string clientAddressEscaped = FormatHtmlMultiline(invoice.ClientAddress);
 
         sb.Append($$"""
             <!DOCTYPE html>
@@ -99,8 +113,8 @@ public static class InvoiceExporter
                         <div>#{{invNumberEscaped}}</div>
                     </div>
                     <div class="text-right">
-                        <div><strong>Date:</strong> {{invoice.InvoiceDate:yyyy-MM-dd}}</div>
-                        <div><strong>Due Date:</strong> {{invoice.DueDate:yyyy-MM-dd}}</div>
+                        <div><strong>Date:</strong> {{invoiceDateStr}}</div>
+                        <div><strong>Due Date:</strong> {{dueDateStr}}</div>
                     </div>
                 </div>
 
@@ -154,7 +168,38 @@ public static class InvoiceExporter
 
     public static void ExportHtmlInvoiceFile(string filePath, InvoiceData invoice)
     {
+        ArgumentException.ThrowIfNullOrWhiteSpace(filePath);
         string htmlContent = GenerateHtmlInvoice(invoice);
         File.WriteAllText(filePath, htmlContent, Encoding.UTF8);
+    }
+
+    private static void AppendLineItemRow(
+        StringBuilder lineItemHtml,
+        string? projectName,
+        string? taskName,
+        double hours,
+        string rateStr,
+        decimal lineTotal,
+        string currencyEscaped)
+    {
+        string projectNameEscaped = WebUtility.HtmlEncode(projectName ?? "");
+        string taskNameEscaped = WebUtility.HtmlEncode(taskName ?? "");
+        string hoursStr = hours.ToString("0.00##", CultureInfo.InvariantCulture);
+        string lineTotalStr = lineTotal.ToString("F2", CultureInfo.InvariantCulture);
+
+        lineItemHtml.Append($$"""
+            <tr>
+                <td><strong>{{projectNameEscaped}}</strong> - {{taskNameEscaped}}</td>
+                <td class="text-right">{{hoursStr}} hrs</td>
+                <td class="text-right">{{currencyEscaped}}{{rateStr}}</td>
+                <td class="text-right">{{currencyEscaped}}{{lineTotalStr}}</td>
+            </tr>
+            """);
+    }
+
+    private static string FormatHtmlMultiline(string? text)
+    {
+        string normalized = (text ?? "").Replace("\r\n", "\n").Replace("\r", "\n");
+        return WebUtility.HtmlEncode(normalized).Replace("\n", "<br>");
     }
 }

@@ -71,7 +71,9 @@
                                         Padding="4,2"
                                         PointerPressed="HeaderGrip_PointerPressed"
                                         PointerMoved="HeaderGrip_PointerMoved"
-                                        PointerReleased="HeaderGrip_PointerReleased">
+                                        PointerReleased="HeaderGrip_PointerReleased"
+                                        PointerCaptureLost="HeaderGrip_PointerCaptureLost"
+                                        PointerCanceled="HeaderGrip_PointerCanceled">
                                     <Grid>
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="Auto"/>
@@ -228,8 +230,8 @@
                                     </StackPanel>
                                 </Grid>
 
-                                <!-- 1-Tap Quick Adjust Chips -->
-                                <StackPanel Grid.Row="2" Orientation="Horizontal" Spacing="4" HorizontalAlignment="Center">
+                                <!-- 1-Tap Quick Adjust Chips (Only visible when Idle) -->
+                                <StackPanel Grid.Row="2" Orientation="Horizontal" Spacing="4" HorizontalAlignment="Center" Visibility="{Binding StepperVisibility}">
                                     <Button Tag="{Binding Id}" Click="QuickAdd1m_Click" Content="+1m" FontSize="10" Padding="5,2" CornerRadius="8"/>
                                     <Button Tag="{Binding Id}" Click="QuickAdd5m_Click" Content="+5m" FontSize="10" Padding="5,2" CornerRadius="8"/>
                                     <Button Tag="{Binding Id}" Click="QuickAdd15m_Click" Content="+15m" FontSize="10" Padding="5,2" CornerRadius="8"/>
@@ -314,9 +316,9 @@
                                             <Flyout>
                                                 <StackPanel Spacing="10" Width="280">
                                                     <TextBlock Text="Step Automation Script" FontWeight="Bold" FontSize="14"/>
-                                                    <TextBox Header="Executable / Script Path" Text="{Binding ExecutablePath, Mode=TwoWay}" PlaceholderText="notepad.exe or C:\scripts\run.bat"/>
+                                                    <TextBox Header="Executable / Script Path" Text="{Binding ExecutablePath, Mode=TwoWay}" Tag="{Binding Id}" LostFocus="AutomationField_LostFocus" PlaceholderText="notepad.exe or C:\scripts\run.bat"/>
                                                     <Button Content="Browse File..." Tag="{Binding Id}" Click="BrowseExecutable_Click" HorizontalAlignment="Stretch"/>
-                                                    <TextBox Header="Arguments" Text="{Binding ExecutableArgs, Mode=TwoWay}" PlaceholderText="--release or script.py"/>
+                                                    <TextBox Header="Arguments" Text="{Binding ExecutableArgs, Mode=TwoWay}" Tag="{Binding Id}" LostFocus="AutomationField_LostFocus" PlaceholderText="--release or script.py"/>
                                                     <Button Content="Save &amp; Apply" Tag="{Binding Id}" Click="SaveAutomation_Click" Style="{StaticResource AccentButtonStyle}" HorizontalAlignment="Stretch"/>
                                                 </StackPanel>
                                             </Flyout>

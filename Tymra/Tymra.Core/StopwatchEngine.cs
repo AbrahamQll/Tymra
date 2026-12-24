@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 
 namespace Tymra.Core;
 
@@ -21,17 +22,34 @@ public class StopwatchEngine
     private long _accumulatedTicks;
     private long _startTicks;
     private long _lastLapTicks;
+    private bool _isRunning;
 
-    public bool IsRunning { get; private set; }
+    public bool IsRunning
+    {
+        get
+        {
+            lock (_lock)
+            {
+                return _isRunning;
+            }
+        }
+    }
+
+    private static long SafeElapsedTicks(long startTicks, long endTicks)
+    {
+        if (endTicks <= startTicks) return 0;
+        Int128 delta = (Int128)endTicks - (Int128)startTicks;
+        return delta >= long.MaxValue ? long.MaxValue : (long)delta;
+    }
 
     public void Start()
     {
         lock (_lock)
         {
-            if (IsRunning) return;
+            if (_isRunning) return;
 
             _startTicks = MonotonicClock.GetTimestampTicks();
-            IsRunning = true;
+            _isRunning = true;
         }
     }
 
@@ -39,11 +57,12 @@ public class StopwatchEngine
     {
         lock (_lock)
         {
-            if (!IsRunning) return;
+            if (!_isRunning) return;
 
             long current = MonotonicClock.GetTimestampTicks();
-            _accumulatedTicks += (current - _startTicks);
-            IsRunning = false;
+            _accumulatedTicks += SafeElapsedTicks(_startTicks, current);
+            _isRunning = false;
+            _startTicks = 0;
         }
     }
 
@@ -51,7 +70,7 @@ public class StopwatchEngine
     {
         lock (_lock)
         {
-            IsRunning = false;
+            _isRunning = false;
             _accumulatedTicks = 0;
             _startTicks = 0;
             _lastLapTicks = 0;
@@ -59,21 +78,26 @@ public class StopwatchEngine
         }
     }
 
-    public void RestoreState(TimeSpan totalElapsed, bool isRunning, List<LapEntry> laps)
+    public void RestoreState(TimeSpan totalElapsed, bool isRunning, List<LapEntry>? laps)
     {
         lock (_lock)
         {
-            double totalSec = totalElapsed.TotalSeconds;
-            _accumulatedTicks = (long)(totalSec * System.Diagnostics.Stopwatch.Frequency);
+            double totalSec = Math.Max(0.0, totalElapsed.TotalSeconds);
+            _accumulatedTicks = (long)Math.Round(totalSec * Stopwatch.Frequency);
             _lapDurationTicks.Clear();
 
             // Correctly set split anchor to the sum of past laps
             _lastLapTicks = 0;
-            foreach (var lap in laps)
+            if (laps != null)
             {
-                long ticks = (long)(lap.LapDuration.TotalSeconds * System.Diagnostics.Stopwatch.Frequency);
-                _lapDurationTicks.Add(ticks);
-                _lastLapTicks += ticks;
+                foreach (var lap in laps)
+                {
+                    if (lap == null) continue;
+                    double lapSec = Math.Max(0.0, lap.LapDuration.TotalSeconds);
+                    long ticks = (long)Math.Round(lapSec * Stopwatch.Frequency);
+                    _lapDurationTicks.Add(ticks);
+                    _lastLapTicks += ticks;
+                }
             }
 
             if (_accumulatedTicks < _lastLapTicks)
@@ -84,11 +108,12 @@ public class StopwatchEngine
             if (isRunning)
             {
                 _startTicks = MonotonicClock.GetTimestampTicks();
-                IsRunning = true;
+                _isRunning = true;
             }
             else
             {
-                IsRunning = false;
+                _startTicks = 0;
+                _isRunning = false;
             }
         }
     }
@@ -98,10 +123,10 @@ public class StopwatchEngine
         lock (_lock)
         {
             long totalTicks = _accumulatedTicks;
-            if (IsRunning)
+            if (_isRunning)
             {
                 long current = MonotonicClock.GetTimestampTicks();
-                totalTicks += (current - _startTicks);
+                totalTicks += SafeElapsedTicks(_startTicks, current);
             }
             double seconds = MonotonicClock.GetElapsedSeconds(0, totalTicks);
             return TimeSpan.FromSeconds(seconds);
@@ -113,16 +138,16 @@ public class StopwatchEngine
         lock (_lock)
         {
             // Only allow lap recording when the stopwatch is actively running
-            if (!IsRunning)
+            if (!_isRunning)
             {
                 return null;
             }
 
             long totalTicks = _accumulatedTicks;
             long current = MonotonicClock.GetTimestampTicks();
-            totalTicks += (current - _startTicks);
+            totalTicks += SafeElapsedTicks(_startTicks, current);
 
-            long currentLapTicks = totalTicks - _lastLapTicks;
+            long currentLapTicks = Math.Max(0, totalTicks - _lastLapTicks);
             _lastLapTicks = totalTicks;
 
             _lapDurationTicks.Add(currentLapTicks);
@@ -136,7 +161,7 @@ public class StopwatchEngine
     {
         lock (_lock)
         {
-            var result = new List<LapEntry>();
+            var result = new List<LapEntry>(_lapDurationTicks.Count);
             if (_lapDurationTicks.Count == 0) return result;
 
             long minTicks = long.MaxValue;
@@ -180,4 +205,4 @@ public class StopwatchEngine
             return result;
         }
     }
-}
+}
