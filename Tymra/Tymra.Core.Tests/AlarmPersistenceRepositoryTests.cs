@@ -17,7 +17,7 @@ public class AlarmPersistenceRepositoryTests
         Guid id2 = Guid.NewGuid();
         DateTime target = new(2027, 5, 10, 7, 30, 0, DateTimeKind.Local);
 
-        var alarm1 = new AlarmItem(id1, "Morning Run", new TimeOnly(7, 30), AlarmDays.Weekdays, "Chime", true, 15, target, false);
+        var alarm1 = new AlarmItem(id1, "Morning Run", new TimeOnly(7, 30), AlarmDays.Weekdays, "Chime", true, 15, target, false, "Asia/Tokyo", "Tokyo, Japan");
         var alarm2 = new AlarmItem(id2, "   ", new TimeOnly(22, 0), AlarmDays.None, "  ", false, 5, null, false);
 
         repo.SaveAlarm(alarm1);
@@ -33,6 +33,8 @@ public class AlarmPersistenceRepositoryTests
         Assert.Equal("Chime", a1.SoundName);
         Assert.True(a1.IsEnabled);
         Assert.Equal(15, a1.SnoozeMinutes);
+        Assert.Equal("Asia/Tokyo", a1.TimeZoneId);
+        Assert.Equal("Tokyo, Japan", a1.TimeZoneLabel);
         Assert.NotNull(a1.NextOccurrence);
         Assert.Equal(new DateTimeOffset(target).ToUnixTimeSeconds(), new DateTimeOffset(a1.NextOccurrence.Value).ToUnixTimeSeconds());
 

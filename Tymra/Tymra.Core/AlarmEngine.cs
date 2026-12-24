@@ -28,7 +28,9 @@ public record AlarmItem(
     bool IsEnabled,
     int SnoozeMinutes,
     DateTime? NextOccurrence,
-    bool IsRinging
+    bool IsRinging,
+    string TimeZoneId = "",
+    string TimeZoneLabel = ""
 );
 
 public class AlarmEngine
@@ -44,8 +46,10 @@ public class AlarmEngine
         public int SnoozeMinutes { get; set; } = 10;
         public DateTime? NextOccurrence { get; set; }
         public bool IsRinging { get; set; }
+        public string TimeZoneId { get; set; } = "";
+        public string TimeZoneLabel { get; set; } = "";
 
-        public InternalAlarm(Guid id, string title, TimeOnly timeOfDay, AlarmDays days, string soundName, int snoozeMinutes)
+        public InternalAlarm(Guid id, string title, TimeOnly timeOfDay, AlarmDays days, string soundName, int snoozeMinutes, string timeZoneId = "", string timeZoneLabel = "")
         {
             Id = id;
             Title = string.IsNullOrWhiteSpace(title) ? "Alarm" : title.Trim();
@@ -53,20 +57,22 @@ public class AlarmEngine
             Days = SanitizeDays(days);
             SoundName = string.IsNullOrWhiteSpace(soundName) ? "Alert_01" : soundName.Trim();
             SnoozeMinutes = snoozeMinutes <= 0 ? 10 : snoozeMinutes;
+            TimeZoneId = string.IsNullOrWhiteSpace(timeZoneId) ? "" : timeZoneId.Trim();
+            TimeZoneLabel = string.IsNullOrWhiteSpace(timeZoneLabel) ? "" : timeZoneLabel.Trim();
         }
     }
 
     private readonly Dictionary<Guid, InternalAlarm> _alarms = new();
     private readonly object _lock = new();
 
-    public Guid CreateAlarm(string title, TimeOnly timeOfDay, AlarmDays days, string soundName = "Alert_01", int snoozeMinutes = 10, DateTime? referenceTime = null, Guid? customId = null, DateTime? explicitNextOccurrence = null)
+    public Guid CreateAlarm(string title, TimeOnly timeOfDay, AlarmDays days, string soundName = "Alert_01", int snoozeMinutes = 10, DateTime? referenceTime = null, Guid? customId = null, DateTime? explicitNextOccurrence = null, string timeZoneId = "", string timeZoneLabel = "")
     {
         lock (_lock)
         {
             var id = customId ?? Guid.NewGuid();
-            var alarm = new InternalAlarm(id, title, timeOfDay, days, soundName, snoozeMinutes);
+            var alarm = new InternalAlarm(id, title, timeOfDay, days, soundName, snoozeMinutes, timeZoneId, timeZoneLabel);
             DateTime refTime = referenceTime ?? DateTime.Now;
-            alarm.NextOccurrence = explicitNextOccurrence ?? CalculateNextOccurrence(timeOfDay, alarm.Days, refTime);
+            alarm.NextOccurrence = explicitNextOccurrence ?? CalculateNextOccurrence(timeOfDay, alarm.Days, refTime, alarm.TimeZoneId);
 
             _alarms[alarm.Id] = alarm;
             return alarm.Id;
@@ -80,13 +86,14 @@ public class AlarmEngine
         lock (_lock)
         {
             AlarmDays validDays = SanitizeDays(item.Days);
+            string tzId = string.IsNullOrWhiteSpace(item.TimeZoneId) ? "" : item.TimeZoneId.Trim();
             DateTime? nextOcc = null;
             if (item.IsEnabled)
             {
-                nextOcc = item.NextOccurrence ?? CalculateNextOccurrence(item.TimeOfDay, validDays, DateTime.Now);
+                nextOcc = item.NextOccurrence ?? CalculateNextOccurrence(item.TimeOfDay, validDays, DateTime.Now, tzId);
             }
 
-            var alarm = new InternalAlarm(item.Id, item.Title, item.TimeOfDay, validDays, item.SoundName, item.SnoozeMinutes)
+            var alarm = new InternalAlarm(item.Id, item.Title, item.TimeOfDay, validDays, item.SoundName, item.SnoozeMinutes, tzId, item.TimeZoneLabel ?? "")
             {
                 IsEnabled = item.IsEnabled,
                 IsRinging = false,
@@ -97,7 +104,7 @@ public class AlarmEngine
         }
     }
 
-    public void UpdateAlarmDetails(Guid id, string title, TimeOnly timeOfDay, AlarmDays days, string soundName, int snoozeMinutes)
+    public void UpdateAlarmDetails(Guid id, string title, TimeOnly timeOfDay, AlarmDays days, string soundName, int snoozeMinutes, string? timeZoneId = null, string? timeZoneLabel = null)
     {
         lock (_lock)
         {
@@ -108,11 +115,31 @@ public class AlarmEngine
             alarm.Days = SanitizeDays(days);
             alarm.SoundName = string.IsNullOrWhiteSpace(soundName) ? "Alert_01" : soundName.Trim();
             alarm.SnoozeMinutes = snoozeMinutes <= 0 ? 10 : snoozeMinutes;
+            if (timeZoneId != null) alarm.TimeZoneId = timeZoneId.Trim();
+            if (timeZoneLabel != null) alarm.TimeZoneLabel = timeZoneLabel.Trim();
             alarm.IsRinging = false;
 
             if (alarm.IsEnabled)
             {
-                alarm.NextOccurrence = CalculateNextOccurrence(alarm.TimeOfDay, alarm.Days, DateTime.Now);
+                alarm.NextOccurrence = CalculateNextOccurrence(alarm.TimeOfDay, alarm.Days, DateTime.Now, alarm.TimeZoneId);
+            }
+        }
+    }
+
+    public void SetAlarmTimeZone(Guid id, string timeZoneId, string timeZoneLabel, DateTime? referenceTime = null)
+    {
+        lock (_lock)
+        {
+            if (!_alarms.TryGetValue(id, out var alarm)) return;
+
+            alarm.TimeZoneId = string.IsNullOrWhiteSpace(timeZoneId) ? "" : timeZoneId.Trim();
+            alarm.TimeZoneLabel = string.IsNullOrWhiteSpace(timeZoneLabel) ? "" : timeZoneLabel.Trim();
+            alarm.IsRinging = false;
+
+            if (alarm.IsEnabled)
+            {
+                DateTime refTime = referenceTime ?? DateTime.Now;
+                alarm.NextOccurrence = CalculateNextOccurrence(alarm.TimeOfDay, alarm.Days, refTime, alarm.TimeZoneId);
             }
         }
     }
@@ -129,7 +156,7 @@ public class AlarmEngine
             if (isEnabled)
             {
                 DateTime refTime = referenceTime ?? DateTime.Now;
-                alarm.NextOccurrence = CalculateNextOccurrence(alarm.TimeOfDay, alarm.Days, refTime);
+                alarm.NextOccurrence = CalculateNextOccurrence(alarm.TimeOfDay, alarm.Days, refTime, alarm.TimeZoneId);
             }
             else
             {
@@ -208,7 +235,7 @@ public class AlarmEngine
                     nextRef = DateTime.SpecifyKind(nextRef, DateTimeKind.Unspecified);
                 }
 
-                alarm.NextOccurrence = CalculateNextOccurrence(alarm.TimeOfDay, alarm.Days, nextRef);
+                alarm.NextOccurrence = CalculateNextOccurrence(alarm.TimeOfDay, alarm.Days, nextRef, alarm.TimeZoneId);
             }
         }
     }
@@ -260,9 +287,71 @@ public class AlarmEngine
         }
     }
 
+    public static TimeZoneInfo ResolveAlarmTimeZone(string? timeZoneId)
+    {
+        if (string.IsNullOrWhiteSpace(timeZoneId))
+        {
+            return TimeZoneInfo.Local;
+        }
+
+        return WorldClockEngine.ResolveTimeZone(timeZoneId);
+    }
+
     public static DateTime CalculateNextOccurrence(TimeOnly alarmTime, AlarmDays days, DateTime referenceTime)
+        => CalculateNextOccurrence(alarmTime, days, referenceTime, null);
+
+    public static DateTime CalculateNextOccurrence(TimeOnly alarmTime, AlarmDays days, DateTime referenceTime, string? timeZoneId)
     {
         AlarmDays validDays = SanitizeDays(days);
+
+        if (!string.IsNullOrWhiteSpace(timeZoneId))
+        {
+            TimeZoneInfo targetTz = ResolveAlarmTimeZone(timeZoneId);
+            DateTime refUtc = referenceTime.Kind == DateTimeKind.Utc
+                ? referenceTime
+                : ToSafeDateTimeOffset(referenceTime).UtcDateTime;
+
+            DateTime refInZone = TimeZoneInfo.ConvertTimeFromUtc(refUtc, targetTz);
+            DateTime baseCandidateInZone = refInZone.Date.Add(alarmTime.ToTimeSpan());
+
+            DateTime ConvertTargetWallClockToResult(DateTime wallClockInZone)
+            {
+                DateTime resolvedWall = ResolveValidTimeInZone(wallClockInZone, targetTz);
+                TimeSpan offset = targetTz.GetUtcOffset(resolvedWall);
+                DateTime utcInstant = new DateTimeOffset(resolvedWall, offset).UtcDateTime;
+
+                return referenceTime.Kind switch
+                {
+                    DateTimeKind.Utc => utcInstant,
+                    DateTimeKind.Unspecified => DateTime.SpecifyKind(utcInstant.ToLocalTime(), DateTimeKind.Unspecified),
+                    _ => utcInstant.ToLocalTime()
+                };
+            }
+
+            if (validDays == AlarmDays.None)
+            {
+                DateTime todayResolved = ResolveValidTimeInZone(baseCandidateInZone, targetTz);
+                DateTime todayUtc = new DateTimeOffset(todayResolved, targetTz.GetUtcOffset(todayResolved)).UtcDateTime;
+                DateTime chosenWall = todayUtc > refUtc ? todayResolved : baseCandidateInZone.AddDays(1);
+                return ConvertTargetWallClockToResult(chosenWall);
+            }
+
+            for (int dayOffset = 0; dayOffset < 8; dayOffset++)
+            {
+                DateTime candidateWall = ResolveValidTimeInZone(baseCandidateInZone.AddDays(dayOffset), targetTz);
+                DateTime candidateUtc = new DateTimeOffset(candidateWall, targetTz.GetUtcOffset(candidateWall)).UtcDateTime;
+                if (candidateUtc <= refUtc) continue;
+
+                AlarmDays dayFlag = GetFlagForDayOfWeek(candidateWall.DayOfWeek);
+                if ((validDays & dayFlag) != AlarmDays.None)
+                {
+                    return ConvertTargetWallClockToResult(candidateWall);
+                }
+            }
+
+            return ConvertTargetWallClockToResult(baseCandidateInZone.AddDays(1));
+        }
+
         DateTime candidateDate = referenceTime.Date;
         DateTime candidateTime = candidateDate.Add(alarmTime.ToTimeSpan());
 
@@ -285,6 +374,26 @@ public class AlarmEngine
         }
 
         return ResolveValidLocalTime(candidateTime.AddDays(1), referenceTime.Kind);
+    }
+
+    public static DateTime ResolveValidTimeInZone(DateTime candidate, TimeZoneInfo tz)
+    {
+        DateTime unspecified = DateTime.SpecifyKind(candidate, DateTimeKind.Unspecified);
+        if (!tz.IsInvalidTime(unspecified))
+        {
+            return unspecified;
+        }
+
+        for (int m = 1; m <= 180; m++)
+        {
+            DateTime shifted = unspecified.AddMinutes(m);
+            if (!tz.IsInvalidTime(shifted))
+            {
+                return shifted;
+            }
+        }
+
+        return unspecified.AddHours(1);
     }
 
     public static DateTime ResolveValidLocalTime(DateTime candidate, DateTimeKind kind = DateTimeKind.Local)
@@ -402,7 +511,9 @@ public class AlarmEngine
             IsEnabled: alarm.IsEnabled,
             SnoozeMinutes: alarm.SnoozeMinutes,
             NextOccurrence: alarm.NextOccurrence,
-            IsRinging: alarm.IsRinging
+            IsRinging: alarm.IsRinging,
+            TimeZoneId: alarm.TimeZoneId,
+            TimeZoneLabel: alarm.TimeZoneLabel
         );
     }
 }

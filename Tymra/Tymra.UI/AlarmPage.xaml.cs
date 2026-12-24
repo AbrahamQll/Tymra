@@ -8,11 +8,15 @@ using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.ComponentModel;
+using System.Globalization;
 using System.IO;
+using System.Linq;
 using Tymra.Core;
 
 namespace Tymra.UI
 {
+    public record CityTimeZoneSuggestion(string DisplayName, CityRecord City);
+
     public class AlarmCardViewModel : INotifyPropertyChanged
     {
         public Guid Id { get; set; }
@@ -215,6 +219,68 @@ namespace Tymra.UI
             set { _selectedSound = value; OnPropertyChanged(nameof(SelectedSound)); }
         }
 
+        private string _timeZoneId = "";
+        public string TimeZoneId
+        {
+            get => _timeZoneId;
+            set
+            {
+                _timeZoneId = value ?? "";
+                OnPropertyChanged(nameof(TimeZoneId));
+                OnPropertyChanged(nameof(TimeZoneDisplayText));
+                OnPropertyChanged(nameof(LocalEquivalentVisibility));
+            }
+        }
+
+        private string _timeZoneLabel = "";
+        public string TimeZoneLabel
+        {
+            get => _timeZoneLabel;
+            set
+            {
+                _timeZoneLabel = value ?? "";
+                OnPropertyChanged(nameof(TimeZoneLabel));
+                OnPropertyChanged(nameof(TimeZoneDisplayText));
+            }
+        }
+
+        public string TimeZoneDisplayText
+        {
+            get
+            {
+                if (string.IsNullOrWhiteSpace(TimeZoneId))
+                {
+                    return "Local Time";
+                }
+
+                string label = string.IsNullOrWhiteSpace(TimeZoneLabel) ? TimeZoneId : TimeZoneLabel;
+                var tz = AlarmEngine.ResolveAlarmTimeZone(TimeZoneId);
+                TimeSpan off = tz.GetUtcOffset(DateTime.UtcNow);
+                string sign = off >= TimeSpan.Zero ? "+" : "-";
+                string offStr = off.Minutes == 0
+                    ? $"UTC{sign}{Math.Abs(off.Hours)}"
+                    : $"UTC{sign}{Math.Abs(off.Hours)}:{Math.Abs(off.Minutes):D2}";
+                return $"{label} ({offStr})";
+            }
+        }
+
+        private string _localEquivalentText = "";
+        public string LocalEquivalentText
+        {
+            get => _localEquivalentText;
+            set
+            {
+                _localEquivalentText = value ?? "";
+                OnPropertyChanged(nameof(LocalEquivalentText));
+                OnPropertyChanged(nameof(LocalEquivalentVisibility));
+            }
+        }
+
+        public Visibility LocalEquivalentVisibility =>
+            (!string.IsNullOrWhiteSpace(TimeZoneId) && !string.IsNullOrWhiteSpace(LocalEquivalentText))
+                ? Visibility.Visible
+                : Visibility.Collapsed;
+
         public IReadOnlyList<string> AvailableSounds { get; set; } = new List<string>();
 
         public event PropertyChangedEventHandler? PropertyChanged;
@@ -227,6 +293,7 @@ namespace Tymra.UI
         private readonly ObservableCollection<AlarmCardViewModel> _alarmViewModels = new();
         private AlarmPersistenceRepository? _repository;
         private bool _isSyncing;
+        private bool _isDialogOpen;
 
         // Cached brushes to avoid per-tick allocations
         private static readonly SolidColorBrush RingingBorderBrush = new(Windows.UI.Color.FromArgb(255, 255, 51, 75));
@@ -308,6 +375,7 @@ namespace Tymra.UI
             base.OnNavigatedFrom(e);
             StickyAlarmService.OnItemDismissed -= HandleItemDismissed;
             _tickerTimer.Stop();
+            SoundManager.StopSound();
         }
 
         private void RestoreAndSyncAlarmsFromDb()
@@ -369,6 +437,8 @@ namespace Tymra.UI
                         IsRinging = a.IsRinging,
                         SnoozeMinutes = a.SnoozeMinutes,
                         SelectedSound = a.SoundName,
+                        TimeZoneId = a.TimeZoneId,
+                        TimeZoneLabel = a.TimeZoneLabel,
                         AvailableSounds = availableSounds
                     };
 
@@ -418,6 +488,20 @@ namespace Tymra.UI
             else
             {
                 vm.TimeUntilText = AlarmEngine.FormatTimeUntil(nextOccurrence, DateTime.Now);
+            }
+
+            if (!string.IsNullOrWhiteSpace(vm.TimeZoneId) && nextOccurrence.HasValue)
+            {
+                DateTime localOcc = nextOccurrence.Value.Kind == DateTimeKind.Utc
+                    ? nextOccurrence.Value.ToLocalTime()
+                    : nextOccurrence.Value;
+                vm.LocalEquivalentText = string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"Rings locally: {localOcc:ddd, MMM d · h:mm:ss tt}");
+            }
+            else
+            {
+                vm.LocalEquivalentText = "";
             }
         }
 
@@ -753,10 +837,193 @@ namespace Tymra.UI
             }
         }
 
-        private void SoundComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        private async void PickAlarmTimeZone_Click(object sender, RoutedEventArgs e)
+        {
+            if (_isDialogOpen || this.XamlRoot == null) return;
+            if (sender is not Button btn || btn.Tag is not Guid id || FindVm(id) is not AlarmCardViewModel vm) return;
+
+            _isDialogOpen = true;
+            try
+            {
+                var engine = MainWindow.Current?.AlarmEngine;
+                var cityDb = MainWindow.Current?.CityDatabase;
+                if (engine == null) return;
+
+                if (cityDb != null && !cityDb.IsLoaded)
+                {
+                    _ = cityDb.InitializeAsync();
+                }
+
+                string selectedTzId = vm.TimeZoneId;
+                string selectedTzLabel = vm.TimeZoneLabel;
+
+                var currentSelectionText = new TextBlock
+                {
+                    Text = $"Selected: {(string.IsNullOrWhiteSpace(selectedTzId) ? "Local System Time" : (string.IsNullOrWhiteSpace(selectedTzLabel) ? selectedTzId : $"{selectedTzLabel} ({selectedTzId})"))}",
+                    FontSize = 12,
+                    FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                    TextWrapping = TextWrapping.Wrap
+                };
+
+                void UpdateSelection(string tzId, string tzLabel)
+                {
+                    selectedTzId = tzId;
+                    selectedTzLabel = tzLabel;
+                    currentSelectionText.Text = string.IsNullOrWhiteSpace(tzId)
+                        ? "Selected: Local System Time"
+                        : $"Selected: {(string.IsNullOrWhiteSpace(tzLabel) ? tzId : $"{tzLabel} ({tzId})")}";
+                }
+
+                var citySearch = new AutoSuggestBox
+                {
+                    Header = "Search Any World City",
+                    PlaceholderText = "Type a city name (e.g., Tokyo, London, New York, Dubai)...",
+                    TextMemberPath = "DisplayName",
+                    QueryIcon = new SymbolIcon(Symbol.Find)
+                };
+
+                citySearch.TextChanged += (s, args) =>
+                {
+                    if (args.Reason != AutoSuggestionBoxTextChangeReason.UserInput || cityDb == null || !cityDb.IsLoaded) return;
+                    string q = s.Text.Trim();
+                    if (q.Length >= 2)
+                    {
+                        s.ItemsSource = cityDb.SearchCities(q, 10)
+                            .Select(c => new CityTimeZoneSuggestion($"{c.CityName}, {c.CountryName} ({c.TimeZoneId})", c))
+                            .ToList();
+                    }
+                    else
+                    {
+                        s.ItemsSource = null;
+                    }
+                };
+
+                citySearch.SuggestionChosen += (_, args) =>
+                {
+                    if (args.SelectedItem is CityTimeZoneSuggestion suggestion)
+                    {
+                        var chosen = suggestion.City;
+                        UpdateSelection(chosen.TimeZoneId, $"{chosen.CityName}, {chosen.CountryName}");
+                    }
+                };
+
+                var quickChoices = new List<(string Label, string TzId, string DisplayLabel)>
+                {
+                    ("🖥️ Local System Time", "", "")
+                };
+
+                var pinnedCities = MainWindow.Current?.WorldClockEngine.GetScrubbedCities(DateTime.UtcNow);
+                if (pinnedCities != null)
+                {
+                    foreach (var c in pinnedCities)
+                    {
+                        quickChoices.Add(($"📍 {c.CityName}, {c.CountryName} ({c.OffsetLabel})", c.TimeZoneId, $"{c.CityName}, {c.CountryName}"));
+                    }
+                }
+
+                var commonZones = new (string Label, string TzId)[]
+                {
+                    ("UTC (Coordinated Universal Time)", "UTC"),
+                    ("New York (Eastern Time)", "America/New_York"),
+                    ("Los Angeles (Pacific Time)", "America/Los_Angeles"),
+                    ("London (GMT/BST)", "Europe/London"),
+                    ("Paris / Berlin (CET/CEST)", "Europe/Paris"),
+                    ("Dubai (GST)", "Asia/Dubai"),
+                    ("Tehran (IRST)", "Asia/Tehran"),
+                    ("Tokyo (JST)", "Asia/Tokyo"),
+                    ("Singapore (SGT)", "Asia/Singapore"),
+                    ("Sydney (AEST/AEDT)", "Australia/Sydney")
+                };
+
+                foreach (var (label, tzId) in commonZones)
+                {
+                    if (!quickChoices.Any(q => string.Equals(q.TzId, tzId, StringComparison.OrdinalIgnoreCase)))
+                    {
+                        quickChoices.Add(($"🌐 {label}", tzId, label));
+                    }
+                }
+
+                var quickList = new ListView
+                {
+                    MaxHeight = 200,
+                    SelectionMode = ListViewSelectionMode.Single,
+                    ItemsSource = quickChoices.Select(q => q.Label).ToList()
+                };
+
+                int initialIdx = quickChoices.FindIndex(q => string.Equals(q.TzId, vm.TimeZoneId, StringComparison.OrdinalIgnoreCase));
+                if (initialIdx >= 0) quickList.SelectedIndex = initialIdx;
+
+                quickList.SelectionChanged += (_, _) =>
+                {
+                    if (quickList.SelectedIndex >= 0 && quickList.SelectedIndex < quickChoices.Count)
+                    {
+                        var picked = quickChoices[quickList.SelectedIndex];
+                        UpdateSelection(picked.TzId, picked.DisplayLabel);
+                    }
+                };
+
+                var panel = new StackPanel
+                {
+                    Spacing = 10,
+                    Width = 360,
+                    Children =
+                    {
+                        new TextBlock
+                        {
+                            Text = "Choose a city or time zone for this alarm. The alarm clock time and recurring days will follow that location's local time (including its DST rules).",
+                            FontSize = 12,
+                            TextWrapping = TextWrapping.Wrap
+                        },
+                        citySearch,
+                        new TextBlock { Text = "Quick Select (Local, Pinned Cities & Common Zones):", FontSize = 11, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold },
+                        quickList,
+                        currentSelectionText
+                    }
+                };
+
+                var dialog = new ContentDialog
+                {
+                    Title = "Alarm Time Zone / World City",
+                    Content = panel,
+                    PrimaryButtonText = "Apply",
+                    CloseButtonText = "Cancel",
+                    DefaultButton = ContentDialogButton.Primary,
+                    XamlRoot = this.XamlRoot
+                };
+
+                if (await dialog.ShowAsync() == ContentDialogResult.Primary)
+                {
+                    engine.SetAlarmTimeZone(vm.Id, selectedTzId, selectedTzLabel);
+                    var updated = engine.GetAlarm(vm.Id);
+                    if (updated != null)
+                    {
+                        if (vm.IsRinging)
+                        {
+                            StickyAlarmService.ClearRingingItem(vm.Id);
+                            vm.IsRinging = false;
+                        }
+                        vm.TimeZoneId = updated.TimeZoneId;
+                        vm.TimeZoneLabel = updated.TimeZoneLabel;
+                        UpdateVmTimeUntil(vm, updated.NextOccurrence);
+                        UpdateVmStyles(vm);
+                        PersistAlarmToDb(vm);
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                AppLogger.LogError("ALARM_TZ", $"PickAlarmTimeZone_Click failed: {ex.Message}");
+            }
+            finally
+            {
+                _isDialogOpen = false;
+            }
+        }
+
+        private void SoundPicker_SoundChanged(object? sender, string soundName)
         {
             if (_isSyncing) return;
-            if (sender is ComboBox cb && cb.Tag is Guid id && FindVm(id) is AlarmCardViewModel vm && cb.SelectedItem is string soundName)
+            if (sender is FrameworkElement fe && fe.Tag is Guid id && FindVm(id) is AlarmCardViewModel vm)
             {
                 var current = MainWindow.Current?.AlarmEngine.GetAlarm(id);
                 if (current != null && string.Equals(current.SoundName, soundName, StringComparison.Ordinal)) return;
@@ -768,8 +1035,10 @@ namespace Tymra.UI
         private void SnoozeComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
             if (_isSyncing) return;
-            if (sender is ComboBox cb && cb.Tag is Guid id && FindVm(id) is AlarmCardViewModel vm)
+            if (sender is ComboBox cb && cb.Tag is Guid id && FindVm(id) is AlarmCardViewModel vm && cb.SelectedIndex >= 0)
             {
+                // Sync directly from SelectedIndex in case SelectionChanged fires before TwoWay binding updates VM
+                vm.SnoozeIndex = cb.SelectedIndex;
                 var current = MainWindow.Current?.AlarmEngine.GetAlarm(id);
                 if (current != null && current.SnoozeMinutes == vm.SnoozeMinutes) return;
                 CommitMetadataOnly(vm);

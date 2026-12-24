@@ -71,7 +71,8 @@ public static class DatabaseInitializer
                     StartTimestampUnix INTEGER NOT NULL,
                     AccumulatedSeconds REAL NOT NULL DEFAULT 0.0,
                     IsRunning INTEGER NOT NULL DEFAULT 0,
-                    MetadataJson TEXT NOT NULL DEFAULT '{}'
+                    MetadataJson TEXT NOT NULL DEFAULT '{}',
+                    AlertRulesJson TEXT NOT NULL DEFAULT '[]'
                 );
 
                 CREATE TABLE IF NOT EXISTS StopwatchLaps (
@@ -96,7 +97,8 @@ public static class DatabaseInitializer
                     ExecutablePath TEXT NOT NULL DEFAULT '',
                     ExecutableArgs TEXT NOT NULL DEFAULT '',
                     LastUpdatedUnix INTEGER NOT NULL DEFAULT 0,
-                    SoundName TEXT NOT NULL DEFAULT 'Alert_01'
+                    SoundName TEXT NOT NULL DEFAULT 'Alert_01',
+                    TriggerMode INTEGER NOT NULL DEFAULT 0
                 );
 
                 CREATE TABLE IF NOT EXISTS PipelineConnections (
@@ -129,7 +131,9 @@ public static class DatabaseInitializer
                     Days INTEGER NOT NULL DEFAULT 0,
                     SoundName TEXT NOT NULL DEFAULT 'Alert_01',
                     IsEnabled INTEGER NOT NULL DEFAULT 1,
-                    SnoozeMinutes INTEGER NOT NULL DEFAULT 10
+                    SnoozeMinutes INTEGER NOT NULL DEFAULT 10,
+                    TimeZoneId TEXT NOT NULL DEFAULT '',
+                    TimeZoneLabel TEXT NOT NULL DEFAULT ''
                 );
 
                 CREATE TABLE IF NOT EXISTS PinnedWorldCities (
@@ -148,20 +152,28 @@ public static class DatabaseInitializer
 
         // Schema migrations for existing databases
         TryAddColumn(connection, "Alarms", "TargetOccurrenceUnix", "INTEGER NULL");
+        TryAddColumn(connection, "Alarms", "TimeZoneId", "TEXT NOT NULL DEFAULT ''");
+        TryAddColumn(connection, "Alarms", "TimeZoneLabel", "TEXT NOT NULL DEFAULT ''");
         TryAddColumn(connection, "TimeEntries", "ProjectId", "TEXT NULL");
         TryAddColumn(connection, "TimeEntries", "Tags", "TEXT NOT NULL DEFAULT ''");
         TryAddColumn(connection, "TimeEntries", "SourceApp", "TEXT NOT NULL DEFAULT ''");
         TryAddColumn(connection, "PipelineNodes", "LastUpdatedUnix", "INTEGER NOT NULL DEFAULT 0");
         TryAddColumn(connection, "PipelineNodes", "SoundName", "TEXT NOT NULL DEFAULT 'Alert_01'");
+        TryAddColumn(connection, "PipelineNodes", "TriggerMode", "INTEGER NOT NULL DEFAULT 0");
         TryAddColumn(connection, "StopwatchSessions", "MetadataJson", "TEXT NOT NULL DEFAULT '{}'");
+        TryAddColumn(connection, "StopwatchSessions", "AlertRulesJson", "TEXT NOT NULL DEFAULT '[]'");
 
         // Backfill NULLs on previously migrated columns, clean up orphaned ProjectIds, and ensure query indexes
         using (var postCmd = connection.CreateCommand())
         {
             postCmd.CommandText = """
+                UPDATE Alarms SET TimeZoneId = '' WHERE TimeZoneId IS NULL;
+                UPDATE Alarms SET TimeZoneLabel = '' WHERE TimeZoneLabel IS NULL;
                 UPDATE PipelineNodes SET LastUpdatedUnix = 0 WHERE LastUpdatedUnix IS NULL;
                 UPDATE PipelineNodes SET SoundName = 'Alert_01' WHERE SoundName IS NULL;
+                UPDATE PipelineNodes SET TriggerMode = 0 WHERE TriggerMode IS NULL;
                 UPDATE StopwatchSessions SET MetadataJson = '{}' WHERE MetadataJson IS NULL;
+                UPDATE StopwatchSessions SET AlertRulesJson = '[]' WHERE AlertRulesJson IS NULL;
                 UPDATE TimeEntries SET ProjectId = NULL WHERE ProjectId IS NOT NULL AND ProjectId NOT IN (SELECT Id FROM Projects);
 
                 CREATE INDEX IF NOT EXISTS IX_TimeEntries_StartTimestampUnix ON TimeEntries(StartTimestampUnix);

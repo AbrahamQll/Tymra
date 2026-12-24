@@ -181,4 +181,44 @@ public class ClapDetectorStateMachineTests
         detector.ProcessLevel(0.01f, 0.30, jumpedBack.AddSeconds(-5).AddMilliseconds(160));
         Assert.Equal(2, claps);
     }
+
+    [Fact]
+    public void RealWorldSensitivity_HigherSensitivityDetectsComfortableNormalClap()
+    {
+        double highSensThreshold = ClapDetectorStateMachine.CalculateLinearThresholdFromSensitivity(85.0);
+        double lowSensThreshold = ClapDetectorStateMachine.CalculateLinearThresholdFromSensitivity(15.0);
+        Assert.True(highSensThreshold < 0.03, $"Expected high sensitivity threshold < 0.03, got {highSensThreshold}");
+        Assert.True(lowSensThreshold > 0.35, $"Expected low sensitivity threshold > 0.35, got {lowSensThreshold}");
+
+        var sensitiveDetector = new ClapDetectorStateMachine();
+        sensitiveDetector.ApplyRealWorldSensitivity(85.0);
+        bool highFired = false;
+        sensitiveDetector.OnClapDetected += () => highFired = true;
+
+        var strictDetector = new ClapDetectorStateMachine();
+        strictDetector.ApplyRealWorldSensitivity(15.0);
+        bool lowFired = false;
+        strictDetector.OnClapDetected += () => lowFired = true;
+
+        // Ambient room floor around 0.010, followed by a comfortable normal clap peaking at 0.06 with mild reverb tail
+        for (int i = 0; i < 20; i++)
+        {
+            sensitiveDetector.ProcessLevel(0.010f, highSensThreshold, BaseTime.AddMilliseconds(i * 10));
+            strictDetector.ProcessLevel(0.010f, lowSensThreshold, BaseTime.AddMilliseconds(i * 10));
+        }
+
+        DateTime t0 = BaseTime.AddMilliseconds(300);
+        sensitiveDetector.ProcessLevel(0.060f, highSensThreshold, t0);
+        sensitiveDetector.ProcessLevel(0.038f, highSensThreshold, t0.AddMilliseconds(20)); // Decay
+        sensitiveDetector.ProcessLevel(0.020f, highSensThreshold, t0.AddMilliseconds(50)); // Settle (< 0.55 * 0.06)
+        sensitiveDetector.ProcessLevel(0.012f, highSensThreshold, t0.AddMilliseconds(150)); // Settle complete
+
+        strictDetector.ProcessLevel(0.060f, lowSensThreshold, t0);
+        strictDetector.ProcessLevel(0.038f, lowSensThreshold, t0.AddMilliseconds(20));
+        strictDetector.ProcessLevel(0.020f, lowSensThreshold, t0.AddMilliseconds(50));
+        strictDetector.ProcessLevel(0.012f, lowSensThreshold, t0.AddMilliseconds(150));
+
+        Assert.True(highFired, "Normal clap should trigger at 85% sensitivity.");
+        Assert.False(lowFired, "Normal soft clap should NOT trigger at 15% sensitivity.");
+    }
 }

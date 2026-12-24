@@ -2,6 +2,7 @@
     x:Class="Tymra.UI.TimerPage"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:Tymra.UI"
     xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     mc:Ignorable="d">
@@ -251,10 +252,10 @@
                                         </Button>
                                     </StackPanel>
 
-                                    <!-- Alert Tone Selector -->
+                                    <!-- Alert Tone Selector (with inline Play/Pause inside dropdown) -->
                                     <StackPanel Grid.Row="4" Spacing="2">
                                         <TextBlock Text="Alert Tone" FontSize="10" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
-                                        <ComboBox Tag="{Binding Id}" ItemsSource="{Binding AvailableSounds}" SelectedItem="{Binding SelectedSound, Mode=TwoWay}" SelectionChanged="SoundComboBox_SelectionChanged" HorizontalAlignment="Stretch"/>
+                                        <local:SoundPickerControl Tag="{Binding Id}" AvailableSounds="{Binding AvailableSounds}" SelectedSound="{Binding SelectedSound, Mode=TwoWay}" SoundChanged="SoundPicker_SoundChanged" HorizontalAlignment="Stretch"/>
                                     </StackPanel>
                                 </Grid>
                             </Border>

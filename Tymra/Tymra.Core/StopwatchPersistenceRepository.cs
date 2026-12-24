@@ -13,7 +13,8 @@ public record PersistedStopwatchSession(
     double AccumulatedSeconds,
     bool IsRunning,
     List<LapEntry> Laps,
-    Dictionary<string, string>? Metadata = null
+    Dictionary<string, string>? Metadata = null,
+    List<StopwatchAlertRule>? AlertRules = null
 );
 
 public class StopwatchPersistenceRepository
@@ -40,19 +41,22 @@ public class StopwatchPersistenceRepository
 
         string metadataJson = JsonSerializer.Serialize(
             session.Metadata ?? (IReadOnlyDictionary<string, string>)new Dictionary<string, string>());
+        string alertRulesJson = JsonSerializer.Serialize(
+            session.AlertRules ?? (IReadOnlyList<StopwatchAlertRule>)Array.Empty<StopwatchAlertRule>());
 
         using (var cmd = connection.CreateCommand())
         {
             cmd.Transaction = transaction;
             cmd.CommandText = """
-                INSERT INTO StopwatchSessions (Id, Name, StartTimestampUnix, AccumulatedSeconds, IsRunning, MetadataJson)
-                VALUES (@id, @name, @startUnix, @accumulatedSec, @isRunning, @metadataJson)
+                INSERT INTO StopwatchSessions (Id, Name, StartTimestampUnix, AccumulatedSeconds, IsRunning, MetadataJson, AlertRulesJson)
+                VALUES (@id, @name, @startUnix, @accumulatedSec, @isRunning, @metadataJson, @alertRulesJson)
                 ON CONFLICT(Id) DO UPDATE SET
                     Name = excluded.Name,
                     StartTimestampUnix = excluded.StartTimestampUnix,
                     AccumulatedSeconds = excluded.AccumulatedSeconds,
                     IsRunning = excluded.IsRunning,
-                    MetadataJson = excluded.MetadataJson;
+                    MetadataJson = excluded.MetadataJson,
+                    AlertRulesJson = excluded.AlertRulesJson;
                 """;
 
             cmd.Parameters.AddWithValue("@id", session.Id.ToString());
@@ -61,6 +65,7 @@ public class StopwatchPersistenceRepository
             cmd.Parameters.AddWithValue("@accumulatedSec", Math.Max(0.0, session.TotalElapsed.TotalSeconds));
             cmd.Parameters.AddWithValue("@isRunning", session.IsRunning ? 1 : 0);
             cmd.Parameters.AddWithValue("@metadataJson", metadataJson);
+            cmd.Parameters.AddWithValue("@alertRulesJson", alertRulesJson);
 
             cmd.ExecuteNonQuery();
         }
@@ -121,7 +126,7 @@ public class StopwatchPersistenceRepository
         using (var cmd = connection.CreateCommand())
         {
             cmd.Transaction = transaction;
-            cmd.CommandText = "SELECT Id, Name, StartTimestampUnix, AccumulatedSeconds, IsRunning, MetadataJson FROM StopwatchSessions;";
+            cmd.CommandText = "SELECT Id, Name, StartTimestampUnix, AccumulatedSeconds, IsRunning, MetadataJson, AlertRulesJson FROM StopwatchSessions;";
             using var reader = cmd.ExecuteReader();
 
             while (reader.Read())
@@ -138,6 +143,7 @@ public class StopwatchPersistenceRepository
                 double accSec = double.IsFinite(rawAccSec) ? Math.Max(0.0, rawAccSec) : 0.0;
                 bool isRunning = reader.GetInt32(4) == 1;
                 string? metadataJson = reader.IsDBNull(5) ? null : reader.GetString(5);
+                string? alertRulesJson = reader.IsDBNull(6) ? null : reader.GetString(6);
 
                 Dictionary<string, string> metadata;
                 try
@@ -151,7 +157,19 @@ public class StopwatchPersistenceRepository
                     metadata = new Dictionary<string, string>();
                 }
 
-                sessions.Add(new PersistedStopwatchSession(id, name, startUnix, accSec, isRunning, new List<LapEntry>(), metadata));
+                List<StopwatchAlertRule> alertRules;
+                try
+                {
+                    alertRules = !string.IsNullOrWhiteSpace(alertRulesJson)
+                        ? JsonSerializer.Deserialize<List<StopwatchAlertRule>>(alertRulesJson) ?? new List<StopwatchAlertRule>()
+                        : new List<StopwatchAlertRule>();
+                }
+                catch
+                {
+                    alertRules = new List<StopwatchAlertRule>();
+                }
+
+                sessions.Add(new PersistedStopwatchSession(id, name, startUnix, accSec, isRunning, new List<LapEntry>(), metadata, alertRules));
             }
         }
 

@@ -65,6 +65,21 @@ namespace Tymra.UI
             set { _isAudioTriggerEnabled = value; OnPropertyChanged(nameof(IsAudioTriggerEnabled)); }
         }
 
+        private string _alertSummaryText = "";
+        public string AlertSummaryText
+        {
+            get => _alertSummaryText;
+            set
+            {
+                _alertSummaryText = value ?? "";
+                OnPropertyChanged(nameof(AlertSummaryText));
+                OnPropertyChanged(nameof(AlertSummaryVisibility));
+            }
+        }
+
+        public Visibility AlertSummaryVisibility => string.IsNullOrWhiteSpace(AlertSummaryText) ? Visibility.Collapsed : Visibility.Visible;
+        public DateTime AlertBannerUntilUtc { get; set; } = DateTime.MinValue;
+
         public ObservableCollection<LapDisplayItem> LapItems { get; } = new();
 
         public event PropertyChangedEventHandler? PropertyChanged;
@@ -107,12 +122,27 @@ namespace Tymra.UI
 
             _micManager.OnClapDetected += () =>
             {
-                DispatcherQueue.TryEnqueue(() => TriggerAllActiveMicStopwatches());
+                DispatcherQueue.TryEnqueue(() =>
+                {
+                    StatusText.Text = $"👏 Clap detected! ({DateTime.Now.ToString("h:mm:ss tt", CultureInfo.InvariantCulture)})";
+                    TriggerAllActiveMicStopwatches();
+                });
             };
 
             _micManager.OnVoiceCommandRecognized += command =>
             {
                 DispatcherQueue.TryEnqueue(() => HandleVoiceCommand(command));
+            };
+
+            _micManager.OnAudioDevicesChanged += () =>
+            {
+                DispatcherQueue.TryEnqueue(() =>
+                {
+                    if (_isPageActive)
+                    {
+                        _ = LoadMicrophonesAsync(preserveCurrentIfStillAvailable: true);
+                    }
+                });
             };
 
             RestoreMicSettings();
@@ -127,17 +157,17 @@ namespace Tymra.UI
                 if (settings != null)
                 {
                     MuteToggle.IsOn = settings.GetIntSetting("Stopwatch_MicMuted", 0) == 1;
-                    GainSlider.Value = Math.Clamp(settings.GetIntSetting("Stopwatch_MicGain", 100), 0, 200);
-                    ClapThresholdSlider.Value = Math.Clamp(settings.GetIntSetting("Stopwatch_ClapThreshold", 30), 10, 90);
+                    GainSlider.Value = Math.Clamp(settings.GetIntSetting("Stopwatch_MicGain", 100), 0, 300);
+                    ClapThresholdSlider.Value = Math.Clamp(settings.GetIntSetting("Stopwatch_ClapSensitivity", 65), 0, 100);
                     DetectionToggle.IsOn = settings.GetIntSetting("Stopwatch_MicDetectionEnabled", 1) == 1;
                 }
 
                 _micManager.SetMute(MuteToggle.IsOn);
                 _micManager.UpdateGain(GainSlider.Value);
-                _micManager.ClapThreshold = ClapThresholdSlider.Value / 100.0;
+                _micManager.ClapSensitivityPercent = ClapThresholdSlider.Value;
                 _micManager.IsDetectionEnabled = DetectionToggle.IsOn;
                 if (GainLabel != null) GainLabel.Text = $"{(int)GainSlider.Value}%";
-                if (ClapThresholdLabel != null) ClapThresholdLabel.Text = $"{(int)ClapThresholdSlider.Value}%";
+                UpdateClapSensitivityLabel(ClapThresholdSlider.Value);
             }
             finally
             {
@@ -145,12 +175,23 @@ namespace Tymra.UI
             }
         }
 
-        private async Task LoadMicrophonesAsync()
+        private void UpdateClapSensitivityLabel(double sensitivityPercent)
+        {
+            if (ClapThresholdLabel == null) return;
+            int sens = (int)Math.Round(sensitivityPercent);
+            int triggerMeter = (int)Math.Round(ClapDetectorStateMachine.CalculateMeterTriggerPercent(sensitivityPercent));
+            ClapThresholdLabel.Text = $"{sens}% (Trigger > {triggerMeter}%)";
+        }
+
+        private async Task LoadMicrophonesAsync(bool preserveCurrentIfStillAvailable = false)
         {
             if (_isLoadingDevices) return;
             _isLoadingDevices = true;
             try
             {
+                string? previousSelectedId = (DeviceComboBox.SelectedItem as DeviceInformation)?.Id
+                    ?? MainWindow.Current?.SettingsRepository.GetSetting("Stopwatch_MicDeviceId", "");
+
                 var devices = await MicManager.GetAudioDevicesAsync();
 
                 _audioDevices.Clear();
@@ -161,12 +202,29 @@ namespace Tymra.UI
 
                 if (_audioDevices.Count > 0)
                 {
-                    DeviceComboBox.SelectedIndex = 0;
+                    int targetIndex = 0;
+                    if (!string.IsNullOrWhiteSpace(previousSelectedId))
+                    {
+                        for (int i = 0; i < _audioDevices.Count; i++)
+                        {
+                            if (string.Equals(_audioDevices[i].Id, previousSelectedId, StringComparison.OrdinalIgnoreCase))
+                            {
+                                targetIndex = i;
+                                break;
+                            }
+                        }
+                    }
+
+                    bool sameDeviceActive = preserveCurrentIfStillAvailable
+                        && !string.IsNullOrWhiteSpace(previousSelectedId)
+                        && string.Equals(_audioDevices[targetIndex].Id, previousSelectedId, StringComparison.OrdinalIgnoreCase);
+
+                    DeviceComboBox.SelectedIndex = targetIndex;
                     if (!_isPageActive) return;
 
-                    if (DetectionToggle.IsOn && DeviceComboBox.SelectedItem is DeviceInformation first)
+                    if (DetectionToggle.IsOn && !sameDeviceActive && DeviceComboBox.SelectedItem is DeviceInformation chosen)
                     {
-                        await _micManager.InitializeAudioGraphAsync(first);
+                        await _micManager.InitializeAudioGraphAsync(chosen);
                         if (!_isPageActive)
                         {
                             _micManager.StopAudioGraph();
@@ -194,12 +252,16 @@ namespace Tymra.UI
             if (_isLoadingDevices || _isRestoringMicSettings || !_isPageActive) return;
             try
             {
-                if (DetectionToggle.IsOn && DeviceComboBox.SelectedItem is DeviceInformation selected)
+                if (DeviceComboBox.SelectedItem is DeviceInformation selected)
                 {
-                    await _micManager.InitializeAudioGraphAsync(selected);
-                    if (!_isPageActive)
+                    MainWindow.Current?.SettingsRepository.SetSetting("Stopwatch_MicDeviceId", selected.Id);
+                    if (DetectionToggle.IsOn)
                     {
-                        _micManager.StopAudioGraph();
+                        await _micManager.InitializeAudioGraphAsync(selected);
+                        if (!_isPageActive)
+                        {
+                            _micManager.StopAudioGraph();
+                        }
                     }
                 }
             }
@@ -239,10 +301,10 @@ namespace Tymra.UI
 
         private void ClapThresholdSlider_ValueChanged(object sender, RangeBaseValueChangedEventArgs e)
         {
-            if (ClapThresholdLabel != null) ClapThresholdLabel.Text = $"{(int)e.NewValue}%";
+            UpdateClapSensitivityLabel(e.NewValue);
             if (_isRestoringMicSettings) return;
-            _micManager.ClapThreshold = e.NewValue / 100.0;
-            MainWindow.Current?.SettingsRepository.SetIntSetting("Stopwatch_ClapThreshold", (int)e.NewValue);
+            _micManager.ClapSensitivityPercent = e.NewValue;
+            MainWindow.Current?.SettingsRepository.SetIntSetting("Stopwatch_ClapSensitivity", (int)Math.Round(e.NewValue));
         }
 
         private void DetectionToggle_Toggled(object sender, RoutedEventArgs e)
@@ -375,16 +437,11 @@ namespace Tymra.UI
             RestoreAndSyncSessionsFromDb();
             _renderTimer.Start();
 
-            // Restore detection enabled flag and restart audio/speech monitoring only while on this page
+            // Always refresh audio capture devices on arrival (detects USB headsets plugged in since launch)
+            // and watch for live plug/unplug events while on this page.
             _micManager.IsDetectionEnabled = DetectionToggle.IsOn;
-            if (_audioDevices.Count == 0)
-            {
-                _ = LoadMicrophonesAsync();
-            }
-            else if (!_isLoadingDevices && DetectionToggle.IsOn && DeviceComboBox.SelectedItem is DeviceInformation selected)
-            {
-                _ = _micManager.InitializeAudioGraphAsync(selected);
-            }
+            _micManager.StartDeviceWatcher();
+            _ = LoadMicrophonesAsync(preserveCurrentIfStillAvailable: false);
             if (DetectionToggle.IsOn)
             {
                 _ = _micManager.InitializeSpeechRecognizerAsync();
@@ -396,9 +453,11 @@ namespace Tymra.UI
             base.OnNavigatedFrom(e);
             _isPageActive = false;
             _renderTimer.Stop();
+            _micManager.StopDeviceWatcher();
             _micManager.StopAudioGraph();
             _micManager.StopSpeechRecognizer();
             _micManager.IsDetectionEnabled = false;
+            SoundManager.StopSound();
         }
 
         private void RestoreAndSyncSessionsFromDb()
@@ -415,7 +474,7 @@ namespace Tymra.UI
                 {
                     long deltaSec = p.IsRunning ? Math.Max(0, nowUnix - p.StartTimestampUnix) : 0;
                     TimeSpan restoredElapsed = TimeSpan.FromSeconds(Math.Max(0, p.AccumulatedSeconds) + deltaSec);
-                    manager.RestoreStopwatchSession(p.Id, p.Name, restoredElapsed, p.IsRunning, p.Laps, p.Metadata);
+                    manager.RestoreStopwatchSession(p.Id, p.Name, restoredElapsed, p.IsRunning, p.Laps, p.Metadata, p.AlertRules);
                 }
             }
 
@@ -469,6 +528,7 @@ namespace Tymra.UI
 
                 UpdateVmDisplay(vm, session.TotalElapsed);
                 UpdateVmLaps(vm, session.Laps);
+                UpdateVmAlertSummary(vm, manager);
 
                 _cardViewModels.Add(vm);
             }
@@ -504,6 +564,21 @@ namespace Tymra.UI
                     {
                         UpdateVmDisplay(vm, session.TotalElapsed);
                     }
+
+                    var triggeredAlerts = manager.CheckAlerts(vm.Id);
+                    foreach (var alert in triggeredAlerts)
+                    {
+                        SoundManager.PlaySound(alert.SoundName);
+                        string atStr = FormatAlertElapsed(alert.TriggerElapsed);
+                        NotificationService.SendTimerToast($"⏱ {alert.StopwatchName}", $"Reached {atStr} — {alert.Label}");
+                        vm.AlertSummaryText = $"🔔 {alert.Label} ({atStr})";
+                        vm.AlertBannerUntilUtc = DateTime.UtcNow.AddSeconds(5);
+                    }
+
+                    if (DateTime.UtcNow >= vm.AlertBannerUntilUtc)
+                    {
+                        UpdateVmAlertSummary(vm, manager);
+                    }
                 }
             }
         }
@@ -536,6 +611,310 @@ namespace Tymra.UI
         private static string FormatLapDuration(TimeSpan span)
         {
             return $"{(int)span.TotalHours:D2}:{span.Minutes:D2}:{span.Seconds:D2}.{span.Milliseconds / 10:D2}";
+        }
+
+        private static string FormatAlertElapsed(TimeSpan span)
+        {
+            return string.Create(CultureInfo.InvariantCulture, $"{(int)span.TotalHours:D2}:{span.Minutes:D2}:{span.Seconds:D2}");
+        }
+
+        private static void UpdateVmAlertSummary(StopwatchCardViewModel vm, MultiStopwatchEngine manager)
+        {
+            var session = manager.GetStopwatch(vm.Id);
+            int totalRules = session?.AlertRules?.Count ?? 0;
+            if (totalRules == 0)
+            {
+                vm.AlertSummaryText = "";
+                return;
+            }
+
+            var (nextElapsed, nextLabel) = manager.GetNextAlert(vm.Id);
+            if (nextElapsed.HasValue)
+            {
+                vm.AlertSummaryText = $"Next: {FormatAlertElapsed(nextElapsed.Value)} ({nextLabel})";
+            }
+            else
+            {
+                vm.AlertSummaryText = $"{totalRules} alert{(totalRules == 1 ? "" : "s")} completed";
+            }
+        }
+
+        private static Microsoft.UI.Xaml.Input.InputScope CreateNumberInputScope()
+        {
+            var scope = new Microsoft.UI.Xaml.Input.InputScope();
+            scope.Names.Add(new Microsoft.UI.Xaml.Input.InputScopeName(Microsoft.UI.Xaml.Input.InputScopeNameValue.Number));
+            return scope;
+        }
+
+        private async void ConfigureAlerts_Click(object sender, RoutedEventArgs e)
+        {
+            if (_isDialogOpen || this.XamlRoot == null) return;
+            if (sender is not Button btn || btn.Tag is not Guid stopwatchId) return;
+
+            _isDialogOpen = true;
+            Action? playbackChangedHandler = null;
+            try
+            {
+                var manager = MainWindow.Current?.MultiStopwatchEngine;
+                var vm = FindVm(stopwatchId);
+                if (manager == null || vm == null) return;
+
+                var availableSounds = SoundManager.GetAvailableSounds();
+                string defaultSound = availableSounds.Count > 1 ? availableSounds[1] : "Alert_01";
+
+                var rulesListPanel = new StackPanel { Spacing = 6 };
+                var rulePreviewButtons = new List<(string SoundName, FontIcon Icon, Button Btn)>();
+                var emptyRulesText = new TextBlock
+                {
+                    Text = "No alerts configured yet. Add fixed milestones (e.g., 10m, 18m) or recurring reminders below.",
+                    FontSize = 11,
+                    TextWrapping = TextWrapping.Wrap,
+                    Opacity = 0.75
+                };
+
+                void RefreshRulePreviewIcons()
+                {
+                    foreach (var (soundName, icon, previewButton) in rulePreviewButtons)
+                    {
+                        bool playing = SoundManager.IsSoundPlaying(soundName);
+                        bool paused = SoundManager.IsSoundPaused(soundName);
+                        icon.Glyph = playing ? "\uE769" : "\uE768";
+                        ToolTipService.SetToolTip(previewButton, playing ? "Pause sample" : (paused ? "Resume sample" : "Play sample"));
+                    }
+                }
+
+                void RebuildRulesUi()
+                {
+                    rulesListPanel.Children.Clear();
+                    rulePreviewButtons.Clear();
+                    var currentSession = manager.GetStopwatch(stopwatchId);
+                    var rules = currentSession?.AlertRules ?? Array.Empty<StopwatchAlertRule>();
+                    emptyRulesText.Visibility = rules.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+
+                    foreach (var rule in rules)
+                    {
+                        var row = new Grid
+                        {
+                            ColumnSpacing = 6,
+                            Padding = new Thickness(8, 6, 8, 6),
+                            CornerRadius = new CornerRadius(6)
+                        };
+                        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+                        string modeDesc = (rule.IsRelativeToLastAlert, rule.IsRepeating) switch
+                        {
+                            (true, true) => $"Every +{FormatAlertElapsed(rule.Interval)} after last reminder",
+                            (true, false) => $"+{FormatAlertElapsed(rule.Interval)} after last reminder (once)",
+                            (false, true) => $"Every {FormatAlertElapsed(rule.Interval)} (fixed interval)",
+                            _ => $"At elapsed {FormatAlertElapsed(rule.Interval)}"
+                        };
+
+                        var infoStack = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+                        infoStack.Children.Add(new TextBlock { Text = rule.Label, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, FontSize = 12 });
+                        infoStack.Children.Add(new TextBlock { Text = $"{modeDesc} · Tone: {rule.SoundName}", FontSize = 10, Opacity = 0.75 });
+                        Grid.SetColumn(infoStack, 0);
+
+                        string ruleSound = rule.SoundName;
+                        var previewIcon = new FontIcon { Glyph = SoundManager.IsSoundPlaying(ruleSound) ? "\uE769" : "\uE768", FontSize = 11 };
+                        var previewBtn = new Button
+                        {
+                            Width = 30,
+                            Height = 30,
+                            Padding = new Thickness(0),
+                            CornerRadius = new CornerRadius(15),
+                            Content = previewIcon
+                        };
+                        ToolTipService.SetToolTip(previewBtn, "Play / Pause sample");
+                        previewBtn.Click += (_, _) =>
+                        {
+                            SoundManager.TogglePlayPause(ruleSound);
+                            RefreshRulePreviewIcons();
+                        };
+                        Grid.SetColumn(previewBtn, 1);
+                        rulePreviewButtons.Add((ruleSound, previewIcon, previewBtn));
+
+                        var deleteBtn = new Button
+                        {
+                            Width = 30,
+                            Height = 30,
+                            Padding = new Thickness(0),
+                            CornerRadius = new CornerRadius(15),
+                            Content = new FontIcon { Glyph = "\uE74D", FontSize = 11 }
+                        };
+                        ToolTipService.SetToolTip(deleteBtn, "Remove Alert");
+                        Guid ruleId = rule.Id;
+                        deleteBtn.Click += (_, _) =>
+                        {
+                            manager.RemoveAlertRule(stopwatchId, ruleId);
+                            PersistSessionToDb(stopwatchId, vm.Name);
+                            UpdateVmAlertSummary(vm, manager);
+                            RebuildRulesUi();
+                        };
+                        Grid.SetColumn(deleteBtn, 2);
+
+                        row.Children.Add(infoStack);
+                        row.Children.Add(previewBtn);
+                        row.Children.Add(deleteBtn);
+                        rulesListPanel.Children.Add(row);
+                    }
+                }
+
+                RebuildRulesUi();
+
+                playbackChangedHandler = () => DispatcherQueue?.TryEnqueue(RefreshRulePreviewIcons);
+                SoundManager.OnPlaybackStateChanged += playbackChangedHandler;
+
+                var modeCombo = new ComboBox
+                {
+                    Header = "Reminder Type",
+                    HorizontalAlignment = HorizontalAlignment.Stretch,
+                    Items =
+                    {
+                        new ComboBoxItem { Content = "At specific elapsed time (e.g., 10m, 18m)" },
+                        new ComboBoxItem { Content = "Repeat every X after last reminder" },
+                        new ComboBoxItem { Content = "Once at +X after last reminder" },
+                        new ComboBoxItem { Content = "Repeat at fixed interval from 00:00" }
+                    }
+                };
+                modeCombo.SelectedIndex = 0;
+
+                var hoursBox = new TextBox { Header = "Hours", Text = "0", InputScope = CreateNumberInputScope() };
+                var minsBox = new TextBox { Header = "Minutes", Text = "10", InputScope = CreateNumberInputScope() };
+                var secsBox = new TextBox { Header = "Seconds", Text = "0", InputScope = CreateNumberInputScope() };
+
+                var timeGrid = new Grid { ColumnSpacing = 8 };
+                timeGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                timeGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                timeGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                Grid.SetColumn(hoursBox, 0);
+                Grid.SetColumn(minsBox, 1);
+                Grid.SetColumn(secsBox, 2);
+                timeGrid.Children.Add(hoursBox);
+                timeGrid.Children.Add(minsBox);
+                timeGrid.Children.Add(secsBox);
+
+                var labelBox = new TextBox
+                {
+                    Header = "Label (Optional)",
+                    PlaceholderText = "e.g., 10 min checkpoint"
+                };
+
+                var soundPicker = new SoundPickerControl
+                {
+                    AvailableSounds = availableSounds,
+                    SelectedSound = defaultSound,
+                    HorizontalAlignment = HorizontalAlignment.Stretch
+                };
+                var soundSection = new StackPanel
+                {
+                    Spacing = 4,
+                    Children =
+                    {
+                        new TextBlock { Text = "Alert Tone", FontSize = 12 },
+                        soundPicker
+                    }
+                };
+
+                var errorText = new TextBlock
+                {
+                    Foreground = new Microsoft.UI.Xaml.Media.SolidColorBrush(Windows.UI.Color.FromArgb(255, 209, 52, 56)),
+                    FontSize = 11,
+                    Visibility = Visibility.Collapsed
+                };
+
+                var addRuleBtn = new Button
+                {
+                    Content = "+ Add Alert Rule",
+                    HorizontalAlignment = HorizontalAlignment.Stretch
+                };
+                addRuleBtn.Click += (_, _) =>
+                {
+                    errorText.Visibility = Visibility.Collapsed;
+                    if (!int.TryParse(hoursBox.Text?.Trim(), out int h)) h = 0;
+                    if (!int.TryParse(minsBox.Text?.Trim(), out int m)) m = 0;
+                    if (!int.TryParse(secsBox.Text?.Trim(), out int s)) s = 0;
+
+                    h = Math.Clamp(h, 0, 999);
+                    m = Math.Clamp(m, 0, 59);
+                    s = Math.Clamp(s, 0, 59);
+
+                    TimeSpan interval = new TimeSpan(h, m, s);
+                    if (interval <= TimeSpan.Zero)
+                    {
+                        errorText.Text = "Please enter a duration greater than 0 seconds.";
+                        errorText.Visibility = Visibility.Visible;
+                        return;
+                    }
+
+                    bool isRelative = modeCombo.SelectedIndex is 1 or 2;
+                    bool isRepeating = modeCombo.SelectedIndex is 1 or 3;
+                    string chosenSound = string.IsNullOrWhiteSpace(soundPicker.SelectedSound) ? defaultSound : soundPicker.SelectedSound;
+
+                    var newRule = new StopwatchAlertRule(
+                        Id: Guid.NewGuid(),
+                        Label: labelBox.Text?.Trim() ?? "",
+                        Interval: interval,
+                        IsRelativeToLastAlert: isRelative,
+                        IsRepeating: isRepeating,
+                        SoundName: chosenSound,
+                        IsEnabled: true
+                    );
+
+                    manager.AddAlertRule(stopwatchId, newRule);
+                    PersistSessionToDb(stopwatchId, vm.Name);
+                    UpdateVmAlertSummary(vm, manager);
+                    labelBox.Text = "";
+                    RebuildRulesUi();
+                };
+
+                var content = new ScrollViewer
+                {
+                    MaxHeight = 460,
+                    Width = 380,
+                    Content = new StackPanel
+                    {
+                        Spacing = 10,
+                        Children =
+                        {
+                            new TextBlock { Text = "Active Alert Rules:", FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, FontSize = 12 },
+                            emptyRulesText,
+                            rulesListPanel,
+                            new Border { Height = 1, Opacity = 0.2, Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Windows.UI.Color.FromArgb(255, 128, 128, 128)), Margin = new Thickness(0, 4, 0, 4) },
+                            new TextBlock { Text = "Add New Milestone or Interval Reminder:", FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, FontSize = 12 },
+                            modeCombo,
+                            timeGrid,
+                            labelBox,
+                            soundSection,
+                            errorText,
+                            addRuleBtn
+                        }
+                    }
+                };
+
+                var dialog = new ContentDialog
+                {
+                    Title = $"Stopwatch Alerts — {vm.Name}",
+                    Content = content,
+                    CloseButtonText = "Done",
+                    XamlRoot = this.XamlRoot
+                };
+                await dialog.ShowAsync();
+            }
+            catch (Exception ex)
+            {
+                AppLogger.LogError("STOPWATCH_ALERTS", $"ConfigureAlerts_Click failed: {ex}");
+            }
+            finally
+            {
+                if (playbackChangedHandler != null)
+                {
+                    SoundManager.OnPlaybackStateChanged -= playbackChangedHandler;
+                }
+                SoundManager.StopSound();
+                _isDialogOpen = false;
+            }
         }
 
         private void NameTextBox_LostFocus(object sender, RoutedEventArgs e)
@@ -635,6 +1014,8 @@ namespace Tymra.UI
                     vm.PlayPauseGlyph = "\uE768";
                     vm.DisplayText = "00:00:00.00";
                     vm.LapItems.Clear();
+                    vm.AlertBannerUntilUtc = DateTime.MinValue;
+                    if (manager != null) UpdateVmAlertSummary(vm, manager);
                     PersistSessionToDb(id, vm.Name);
                 }
             }

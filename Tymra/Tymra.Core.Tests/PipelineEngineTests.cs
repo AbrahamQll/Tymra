@@ -291,4 +291,82 @@ public class PipelineEngineTests
         Assert.Empty(itemA.TargetNodeIds);
         Assert.Empty(engine.GetAllConnections());
     }
+
+    [Fact]
+    public void MultiInput_FirstInputContinue_StartsOnFirstAndIgnoresSecondWhileRunning()
+    {
+        var engine = new PipelineEngine();
+        Guid p1 = engine.CreateNode("Input 1", TimeSpan.FromSeconds(10));
+        Guid p2 = engine.CreateNode("Input 2", TimeSpan.FromSeconds(30));
+        Guid target = engine.CreateNode("Target", TimeSpan.FromSeconds(60));
+
+        engine.ConnectNodes(p1, target);
+        engine.ConnectNodes(p2, target);
+        engine.SetTriggerMode(target, PipelineTriggerMode.FirstInputContinue);
+
+        engine.StartNode(p1);
+        engine.StartNode(p2);
+
+        // After 10s: p1 finishes -> target starts (60s remaining), p2 has 20s remaining
+        engine.EvaluateDeltaTime(TimeSpan.FromSeconds(10));
+        Assert.Equal(PipelineNodeStatus.Running, engine.GetNode(target)!.Status);
+
+        // After 20s more (total 30s): p2 finishes -> target should CONTINUE (40s remaining), NOT restart to 60s
+        engine.EvaluateDeltaTime(TimeSpan.FromSeconds(20));
+        var tItem = engine.GetNode(target)!;
+        Assert.Equal(PipelineNodeStatus.Running, tItem.Status);
+        Assert.InRange(tItem.RemainingDuration.TotalSeconds, 38.5, 40.5);
+    }
+
+    [Fact]
+    public void MultiInput_FirstInputRestart_RestartsTargetFromFullDurationWhenSecondCompletes()
+    {
+        var engine = new PipelineEngine();
+        Guid p1 = engine.CreateNode("Input 1", TimeSpan.FromSeconds(10));
+        Guid p2 = engine.CreateNode("Input 2", TimeSpan.FromSeconds(30));
+        Guid target = engine.CreateNode("Target", TimeSpan.FromSeconds(60));
+
+        engine.ConnectNodes(p1, target);
+        engine.ConnectNodes(p2, target);
+        engine.SetTriggerMode(target, PipelineTriggerMode.FirstInputRestart);
+
+        engine.StartNode(p1);
+        engine.StartNode(p2);
+
+        // After 10s: p1 finishes -> target starts
+        engine.EvaluateDeltaTime(TimeSpan.FromSeconds(10));
+        Assert.Equal(PipelineNodeStatus.Running, engine.GetNode(target)!.Status);
+
+        // After 20s more: p2 finishes -> target RESTARTS back to full 60s!
+        engine.EvaluateDeltaTime(TimeSpan.FromSeconds(20));
+        var tItem = engine.GetNode(target)!;
+        Assert.Equal(PipelineNodeStatus.Running, tItem.Status);
+        Assert.InRange(tItem.RemainingDuration.TotalSeconds, 58.5, 60.5);
+    }
+
+    [Fact]
+    public void MultiInput_FirstInputRestart_RestartsEvenIfTargetAlreadyCompleted()
+    {
+        var engine = new PipelineEngine();
+        Guid p1 = engine.CreateNode("Input 1", TimeSpan.FromSeconds(10));
+        Guid p2 = engine.CreateNode("Input 2", TimeSpan.FromSeconds(40));
+        Guid target = engine.CreateNode("Short Target", TimeSpan.FromSeconds(15));
+
+        engine.ConnectNodes(p1, target);
+        engine.ConnectNodes(p2, target);
+        engine.SetTriggerMode(target, PipelineTriggerMode.FirstInputRestart);
+
+        engine.StartNode(p1);
+        engine.StartNode(p2);
+
+        // After 30s: p1 finished at 10s, target finished at 25s (Completed), p2 still running (10s left)
+        engine.EvaluateDeltaTime(TimeSpan.FromSeconds(30));
+        Assert.Equal(PipelineNodeStatus.Completed, engine.GetNode(target)!.Status);
+
+        // After 10s more: p2 finishes at 40s -> target restarts from full 15s!
+        engine.EvaluateDeltaTime(TimeSpan.FromSeconds(10));
+        var tItem = engine.GetNode(target)!;
+        Assert.Equal(PipelineNodeStatus.Running, tItem.Status);
+        Assert.InRange(tItem.RemainingDuration.TotalSeconds, 13.5, 15.5);
+    }
 }

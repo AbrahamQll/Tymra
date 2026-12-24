@@ -154,7 +154,7 @@ namespace Tymra.UI
 
             if (string.IsNullOrWhiteSpace(InvoiceNumberInput.Text))
             {
-                InvoiceNumberInput.Text = $"INV-{DateTime.Now:yyyyMMdd}-01";
+                InvoiceNumberInput.Text = $"INV-{DateTime.Now.ToString("yyyyMMdd", CultureInfo.InvariantCulture)}-01";
             }
 
             if (_repository != null)
@@ -377,13 +377,14 @@ namespace Tymra.UI
             var filtered = GetFilteredEntries();
 
             // 1. Overview Mode Data
+            long nowUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
             var breakdowns = WorkAnalyticsEngine.ComputeProjectBreakdown(filtered);
             _overviewProjectRows.Clear();
 
-            long totalSec = filtered.Sum(e => (long)e.Duration.TotalSeconds);
+            long totalSec = filtered.Sum(e => Math.Max(0L, (e.EndTimestampUnix ?? nowUnix) - e.StartTimestampUnix));
 
             TimeSpan totalSpan = TimeSpan.FromSeconds(totalSec);
-            OverviewGrandTotalText.Text = $"{(int)totalSpan.TotalHours:D1}:{totalSpan.Minutes:D2}:{totalSpan.Seconds:D2}";
+            OverviewGrandTotalText.Text = string.Create(CultureInfo.InvariantCulture, $"{(int)totalSpan.TotalHours:D1}:{totalSpan.Minutes:D2}:{totalSpan.Seconds:D2}");
             OverviewGrandCostText.Text = FormatMultiCurrencyTotals(filtered, projCurrencies);
 
             foreach (var b in breakdowns)
@@ -395,7 +396,7 @@ namespace Tymra.UI
             }
             EmptyOverviewText.Visibility = _overviewProjectRows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
 
-            // 2. Overview Daily Bar Points (concrete public record type for WinUI 3 Release metadata safety)
+            // 2. Overview Daily Bar Points (splits overnight entries across local calendar days)
             var barPoints = new List<DailyBarChartPoint>();
             double maxHours = 1.0;
             DateTime today = DateTime.Now.Date;
@@ -408,14 +409,30 @@ namespace Tymra.UI
 
             for (DateTime day = rangeStartDate; day <= rangeEndDate; day = day.AddDays(1))
             {
-                long daySec = filtered
-                    .Where(e => DateTimeOffset.FromUnixTimeSeconds(e.StartTimestampUnix).ToLocalTime().Date == day)
-                    .Sum(e => (long)e.Duration.TotalSeconds);
+                long dayStartUnix = LocalDateToUnixSeconds(day);
+                long dayEndUnix = LocalDateToUnixSeconds(day.AddDays(1));
+                long daySec = 0;
+
+                foreach (var entry in filtered)
+                {
+                    long eStart = entry.StartTimestampUnix;
+                    long eEnd = Math.Max(eStart, entry.EndTimestampUnix ?? nowUnix);
+                    long segStart = Math.Max(eStart, dayStartUnix);
+                    long segEnd = Math.Min(eEnd, dayEndUnix);
+                    if (segEnd > segStart)
+                    {
+                        daySec += segEnd - segStart;
+                    }
+                }
 
                 TimeSpan daySpan = TimeSpan.FromSeconds(daySec);
                 if (daySpan.TotalHours > maxHours) maxHours = daySpan.TotalHours;
 
-                barPoints.Add(new DailyBarChartPoint(day, day.ToString("dd/MM", CultureInfo.InvariantCulture), Math.Round(daySpan.TotalHours, 2), $"{(int)daySpan.TotalHours:D1}:{daySpan.Minutes:D2}"));
+                barPoints.Add(new DailyBarChartPoint(
+                    day,
+                    day.ToString("dd/MM", CultureInfo.InvariantCulture),
+                    Math.Round(daySpan.TotalHours, 2),
+                    string.Create(CultureInfo.InvariantCulture, $"{(int)daySpan.TotalHours:D1}:{daySpan.Minutes:D2}")));
             }
 
             OverviewBarChartControl.ItemsSource = barPoints.Select(p =>
@@ -537,7 +554,7 @@ namespace Tymra.UI
 
                 savePicker.SuggestedStartLocation = PickerLocationId.DocumentsLibrary;
                 savePicker.FileTypeChoices.Add("CSV Spreadsheet", new List<string> { ".csv" });
-                savePicker.SuggestedFileName = $"Tymra_Report_{DateTime.Now:yyyyMMdd}";
+                savePicker.SuggestedFileName = $"Tymra_Report_{DateTime.Now.ToString("yyyyMMdd", CultureInfo.InvariantCulture)}";
 
                 var file = await savePicker.PickSaveFileAsync();
                 if (file != null)
@@ -560,7 +577,7 @@ namespace Tymra.UI
             try
             {
                 // 1. Read Customizable Invoice Inputs
-                string invoiceNumber = string.IsNullOrWhiteSpace(InvoiceNumberInput.Text) ? $"INV-{DateTime.Now:yyyyMMdd}-01" : InvoiceNumberInput.Text.Trim();
+                string invoiceNumber = string.IsNullOrWhiteSpace(InvoiceNumberInput.Text) ? $"INV-{DateTime.Now.ToString("yyyyMMdd", CultureInfo.InvariantCulture)}-01" : InvoiceNumberInput.Text.Trim();
                 string providerName = string.IsNullOrWhiteSpace(ProviderNameInput.Text) ? "Software Studio" : ProviderNameInput.Text.Trim();
                 string providerAddress = string.IsNullOrWhiteSpace(ProviderAddressInput.Text) ? "Developer Lane" : ProviderAddressInput.Text.Trim();
                 string clientName = string.IsNullOrWhiteSpace(ClientNameInput.Text) ? "Client Corporation" : ClientNameInput.Text.Trim();

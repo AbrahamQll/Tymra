@@ -14,6 +14,13 @@ public enum PipelineNodeStatus
     Failed
 }
 
+public enum PipelineTriggerMode
+{
+    WaitForAll = 0,
+    FirstInputContinue = 1,
+    FirstInputRestart = 2
+}
+
 public record PipelineConnectionItem(
     Guid SourceNodeId,
     Guid TargetNodeId
@@ -32,7 +39,8 @@ public record PipelineNodeItem(
     IReadOnlyList<Guid> ParentNodeIds,
     string ExecutablePath,
     string ExecutableArgs,
-    string SoundName
+    string SoundName,
+    PipelineTriggerMode TriggerMode = PipelineTriggerMode.WaitForAll
 );
 
 public class PipelineEngine
@@ -58,6 +66,7 @@ public class PipelineEngine
         public string ExecutablePath { get; set; } = "";
         public string ExecutableArgs { get; set; } = "";
         public string SoundName { get; set; } = "Alert_01";
+        public PipelineTriggerMode TriggerMode { get; set; } = PipelineTriggerMode.WaitForAll;
 
         public NodeState(Guid id, string title, TimeSpan duration, double posX, double posY, string soundName = "Alert_01")
         {
@@ -216,6 +225,19 @@ public class PipelineEngine
             {
                 node.ExecutablePath = execPath ?? "";
                 node.ExecutableArgs = execArgs ?? "";
+            }
+        }
+    }
+
+    public void SetTriggerMode(Guid nodeId, PipelineTriggerMode triggerMode)
+    {
+        lock (_lock)
+        {
+            if (_nodes.TryGetValue(nodeId, out var node))
+            {
+                node.TriggerMode = Enum.IsDefined(typeof(PipelineTriggerMode), triggerMode)
+                    ? triggerMode
+                    : PipelineTriggerMode.WaitForAll;
             }
         }
     }
@@ -501,24 +523,47 @@ public class PipelineEngine
                     {
                         if (!_nodes.TryGetValue(targetId, out var targetNode)) continue;
 
-                        bool allParentsDone = targetNode.ParentNodeIds.All(pId =>
-                            _nodes.TryGetValue(pId, out var p) && p.Status == PipelineNodeStatus.Completed);
+                        bool shouldTrigger;
+                        bool restartFull = false;
 
-                        if (allParentsDone && (targetNode.Status == PipelineNodeStatus.Idle || targetNode.Status == PipelineNodeStatus.Paused))
+                        switch (targetNode.TriggerMode)
                         {
-                            if (targetNode.RemainingAtStart <= TimeSpan.Zero)
-                            {
-                                targetNode.RemainingAtStart = TimeSpan.Zero;
-                                targetNode.Status = PipelineNodeStatus.Completed;
-                                targetNode.StartTicks = 0;
-                                completedItems.Add(SnapshotNode(targetNode, TimeSpan.Zero, 100.0));
-                                cascadeQueue.Enqueue(targetNode);
-                            }
-                            else
-                            {
-                                targetNode.Status = PipelineNodeStatus.Running;
-                                runningStartUnix[targetNode.Id] = earliestFinishUnix;
-                            }
+                            case PipelineTriggerMode.FirstInputContinue:
+                                shouldTrigger = targetNode.Status == PipelineNodeStatus.Idle || targetNode.Status == PipelineNodeStatus.Paused;
+                                break;
+
+                            case PipelineTriggerMode.FirstInputRestart:
+                                shouldTrigger = true;
+                                restartFull = targetNode.Status == PipelineNodeStatus.Running || targetNode.Status == PipelineNodeStatus.Completed;
+                                break;
+
+                            default: // WaitForAll
+                                bool allParentsDone = targetNode.ParentNodeIds.All(pId =>
+                                    _nodes.TryGetValue(pId, out var p) && p.Status == PipelineNodeStatus.Completed);
+                                shouldTrigger = allParentsDone && (targetNode.Status == PipelineNodeStatus.Idle || targetNode.Status == PipelineNodeStatus.Paused);
+                                break;
+                        }
+
+                        if (!shouldTrigger) continue;
+
+                        if (restartFull)
+                        {
+                            targetNode.RemainingAtStart = targetNode.TargetDuration;
+                        }
+
+                        if (targetNode.RemainingAtStart <= TimeSpan.Zero)
+                        {
+                            targetNode.RemainingAtStart = TimeSpan.Zero;
+                            targetNode.Status = PipelineNodeStatus.Completed;
+                            targetNode.StartTicks = 0;
+                            runningStartUnix.Remove(targetNode.Id);
+                            completedItems.Add(SnapshotNode(targetNode, TimeSpan.Zero, 100.0));
+                            cascadeQueue.Enqueue(targetNode);
+                        }
+                        else
+                        {
+                            targetNode.Status = PipelineNodeStatus.Running;
+                            runningStartUnix[targetNode.Id] = earliestFinishUnix;
                         }
                     }
                 }
@@ -555,6 +600,7 @@ public class PipelineEngine
                     RemainingAtStart = ClampDuration(n.RemainingDuration),
                     ExecutablePath = n.ExecutablePath ?? "",
                     ExecutableArgs = n.ExecutableArgs ?? "",
+                    TriggerMode = Enum.IsDefined(typeof(PipelineTriggerMode), n.TriggerMode) ? n.TriggerMode : PipelineTriggerMode.WaitForAll,
                     StartTicks = 0
                 };
 
@@ -716,24 +762,46 @@ public class PipelineEngine
             {
                 if (!_nodes.TryGetValue(targetId, out var targetNode)) continue;
 
-                bool allParentsDone = targetNode.ParentNodeIds.All(pId =>
-                    _nodes.TryGetValue(pId, out var p) && p.Status == PipelineNodeStatus.Completed);
+                bool shouldTrigger;
+                bool restartFull = false;
 
-                if (allParentsDone && (targetNode.Status == PipelineNodeStatus.Idle || targetNode.Status == PipelineNodeStatus.Paused))
+                switch (targetNode.TriggerMode)
                 {
-                    if (targetNode.RemainingAtStart <= TimeSpan.Zero)
-                    {
-                        targetNode.RemainingAtStart = TimeSpan.Zero;
-                        targetNode.Status = PipelineNodeStatus.Completed;
-                        targetNode.StartTicks = 0;
-                        completedItems.Add(SnapshotNode(targetNode, TimeSpan.Zero, 100.0));
-                        queue.Enqueue(targetNode);
-                    }
-                    else
-                    {
-                        targetNode.StartTicks = activationTicks;
-                        targetNode.Status = PipelineNodeStatus.Running;
-                    }
+                    case PipelineTriggerMode.FirstInputContinue:
+                        shouldTrigger = targetNode.Status == PipelineNodeStatus.Idle || targetNode.Status == PipelineNodeStatus.Paused;
+                        break;
+
+                    case PipelineTriggerMode.FirstInputRestart:
+                        shouldTrigger = true;
+                        restartFull = targetNode.Status == PipelineNodeStatus.Running || targetNode.Status == PipelineNodeStatus.Completed;
+                        break;
+
+                    default: // WaitForAll
+                        bool allParentsDone = targetNode.ParentNodeIds.All(pId =>
+                            _nodes.TryGetValue(pId, out var p) && p.Status == PipelineNodeStatus.Completed);
+                        shouldTrigger = allParentsDone && (targetNode.Status == PipelineNodeStatus.Idle || targetNode.Status == PipelineNodeStatus.Paused);
+                        break;
+                }
+
+                if (!shouldTrigger) continue;
+
+                if (restartFull)
+                {
+                    targetNode.RemainingAtStart = targetNode.TargetDuration;
+                }
+
+                if (targetNode.RemainingAtStart <= TimeSpan.Zero)
+                {
+                    targetNode.RemainingAtStart = TimeSpan.Zero;
+                    targetNode.Status = PipelineNodeStatus.Completed;
+                    targetNode.StartTicks = 0;
+                    completedItems.Add(SnapshotNode(targetNode, TimeSpan.Zero, 100.0));
+                    queue.Enqueue(targetNode);
+                }
+                else
+                {
+                    targetNode.StartTicks = activationTicks;
+                    targetNode.Status = PipelineNodeStatus.Running;
                 }
             }
         }
@@ -815,7 +883,8 @@ public class PipelineEngine
             ParentNodeIds: node.ParentNodeIds.ToList(),
             ExecutablePath: node.ExecutablePath,
             ExecutableArgs: node.ExecutableArgs,
-            SoundName: node.SoundName
+            SoundName: node.SoundName,
+            TriggerMode: node.TriggerMode
         );
     }
 }

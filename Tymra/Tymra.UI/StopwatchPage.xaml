@@ -54,16 +54,16 @@
                                 <TextBlock Text="Input Volume / Gain Boost" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
                                 <TextBlock x:Name="GainLabel" Text="100%" FontSize="11" FontWeight="Bold" HorizontalAlignment="Right"/>
                             </Grid>
-                            <Slider x:Name="GainSlider" Minimum="0" Maximum="200" Value="100" ValueChanged="GainSlider_ValueChanged"/>
+                            <Slider x:Name="GainSlider" Minimum="0" Maximum="300" Value="100" ValueChanged="GainSlider_ValueChanged"/>
                         </StackPanel>
 
                         <StackPanel Grid.Column="1" Spacing="4">
                             <ToggleSwitch x:Name="DetectionToggle" Header="Global Voice &amp; Clap Detection" Toggled="DetectionToggle_Toggled" IsOn="True"/>
                             <Grid>
-                                <TextBlock Text="Clap Sensitivity Threshold" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
-                                <TextBlock x:Name="ClapThresholdLabel" Text="30%" FontSize="11" FontWeight="Bold" HorizontalAlignment="Right"/>
+                                <TextBlock Text="Clap Sensitivity (Higher = Easier)" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                                <TextBlock x:Name="ClapThresholdLabel" Text="65% (Trigger > 25%)" FontSize="11" FontWeight="Bold" HorizontalAlignment="Right"/>
                             </Grid>
-                            <Slider x:Name="ClapThresholdSlider" Minimum="10" Maximum="90" Value="30" ValueChanged="ClapThresholdSlider_ValueChanged"/>
+                            <Slider x:Name="ClapThresholdSlider" Minimum="0" Maximum="100" Value="65" ValueChanged="ClapThresholdSlider_ValueChanged"/>
                         </StackPanel>
                     </Grid>
 
@@ -88,6 +88,7 @@
                     <DataTemplate>
                         <Grid Width="320" Margin="0,0,16,16" Padding="16" Background="{ThemeResource LayerOnMicaBaseAltFillColorDefaultBrush}" CornerRadius="12" BorderThickness="1" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" RowSpacing="12">
                             <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto"/>
                                 <RowDefinition Height="Auto"/>
                                 <RowDefinition Height="Auto"/>
                                 <RowDefinition Height="Auto"/>
@@ -123,31 +124,43 @@
                                        HorizontalAlignment="Center" 
                                        Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"/>
 
-                            <!-- Card Toolbar (Play/Pause, Lap, Reset, Mic Toggle, Export) with zero padding & centered glyphs -->
-                            <StackPanel Grid.Row="2" Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center">
-                                <Button Tag="{Binding Id}" Click="StartPauseCard_Click" Style="{StaticResource AccentButtonStyle}" Width="40" Height="40" Padding="0" CornerRadius="20" HorizontalContentAlignment="Center" VerticalContentAlignment="Center" AutomationProperties.Name="Start or pause stopwatch" ToolTipService.ToolTip="Start / Pause">
+                            <!-- Card Toolbar (Play/Pause, Lap, Reset, Alerts, Mic Toggle, Export) -->
+                            <StackPanel Grid.Row="2" Orientation="Horizontal" Spacing="6" HorizontalAlignment="Center">
+                                <Button Tag="{Binding Id}" Click="StartPauseCard_Click" Style="{StaticResource AccentButtonStyle}" Width="38" Height="38" Padding="0" CornerRadius="19" HorizontalContentAlignment="Center" VerticalContentAlignment="Center" AutomationProperties.Name="Start or pause stopwatch" ToolTipService.ToolTip="Start / Pause">
                                     <FontIcon Glyph="{Binding PlayPauseGlyph}" FontSize="14"/>
                                 </Button>
 
-                                <Button Tag="{Binding Id}" Click="LapCard_Click" IsEnabled="{Binding IsRunning}" Width="40" Height="40" Padding="0" CornerRadius="20" HorizontalContentAlignment="Center" VerticalContentAlignment="Center" AutomationProperties.Name="Record lap" ToolTipService.ToolTip="Record Split Lap">
+                                <Button Tag="{Binding Id}" Click="LapCard_Click" IsEnabled="{Binding IsRunning}" Width="38" Height="38" Padding="0" CornerRadius="19" HorizontalContentAlignment="Center" VerticalContentAlignment="Center" AutomationProperties.Name="Record lap" ToolTipService.ToolTip="Record Split Lap">
                                     <FontIcon Glyph="&#xE7C1;" FontSize="14"/>
                                 </Button>
 
-                                <Button Tag="{Binding Id}" Click="ResetCard_Click" Width="40" Height="40" Padding="0" CornerRadius="20" HorizontalContentAlignment="Center" VerticalContentAlignment="Center" AutomationProperties.Name="Reset stopwatch" ToolTipService.ToolTip="Reset Stopwatch">
+                                <Button Tag="{Binding Id}" Click="ResetCard_Click" Width="38" Height="38" Padding="0" CornerRadius="19" HorizontalContentAlignment="Center" VerticalContentAlignment="Center" AutomationProperties.Name="Reset stopwatch" ToolTipService.ToolTip="Reset Stopwatch">
                                     <FontIcon Glyph="&#xE895;" FontSize="14"/>
                                 </Button>
 
-                                <ToggleButton Tag="{Binding Id}" IsChecked="{Binding IsAudioTriggerEnabled, Mode=TwoWay}" Width="40" Height="40" Padding="0" CornerRadius="20" HorizontalContentAlignment="Center" VerticalContentAlignment="Center" AutomationProperties.Name="Toggle clap or voice trigger" ToolTipService.ToolTip="Enable Clap / Voice Trigger for this Stopwatch">
+                                <Button Tag="{Binding Id}" Click="ConfigureAlerts_Click" Width="38" Height="38" Padding="0" CornerRadius="19" HorizontalContentAlignment="Center" VerticalContentAlignment="Center" AutomationProperties.Name="Configure milestone alerts" ToolTipService.ToolTip="Milestone &amp; Interval Alerts">
+                                    <FontIcon Glyph="&#xEA8F;" FontSize="14"/>
+                                </Button>
+
+                                <ToggleButton Tag="{Binding Id}" IsChecked="{Binding IsAudioTriggerEnabled, Mode=TwoWay}" Width="38" Height="38" Padding="0" CornerRadius="19" HorizontalContentAlignment="Center" VerticalContentAlignment="Center" AutomationProperties.Name="Toggle clap or voice trigger" ToolTipService.ToolTip="Enable Clap / Voice Trigger for this Stopwatch">
                                     <FontIcon Glyph="&#xE720;" FontSize="14"/>
                                 </ToggleButton>
 
-                                <Button Tag="{Binding Id}" Click="ExportCard_Click" Width="40" Height="40" Padding="0" CornerRadius="20" HorizontalContentAlignment="Center" VerticalContentAlignment="Center" AutomationProperties.Name="Export lap data" ToolTipService.ToolTip="Export Lap Data">
+                                <Button Tag="{Binding Id}" Click="ExportCard_Click" Width="38" Height="38" Padding="0" CornerRadius="19" HorizontalContentAlignment="Center" VerticalContentAlignment="Center" AutomationProperties.Name="Export lap data" ToolTipService.ToolTip="Export Lap Data">
                                     <FontIcon Glyph="&#xE896;" FontSize="14"/>
                                 </Button>
                             </StackPanel>
 
+                            <!-- Milestone Alert Summary / Triggered Banner -->
+                            <Border Grid.Row="3" Visibility="{Binding AlertSummaryVisibility}" Background="{ThemeResource LayerOnMicaBaseAltFillColorSecondaryBrush}" CornerRadius="8" Padding="8,4">
+                                <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Center">
+                                    <FontIcon Glyph="&#xEA8F;" FontSize="11" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"/>
+                                    <TextBlock Text="{Binding AlertSummaryText}" FontSize="11" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                                </StackPanel>
+                            </Border>
+
                             <!-- Card Lap List with Fixed-Width Badge Alignment -->
-                            <ListView Grid.Row="3" ItemsSource="{Binding LapItems}" SelectionMode="None">
+                            <ListView Grid.Row="4" ItemsSource="{Binding LapItems}" SelectionMode="None">
                                 <ListView.ItemTemplate>
                                     <DataTemplate>
                                         <Grid Padding="4,2" ColumnSpacing="6">

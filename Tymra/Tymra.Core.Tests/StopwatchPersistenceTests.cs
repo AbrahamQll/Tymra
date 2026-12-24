@@ -29,13 +29,20 @@ public class StopwatchPersistenceTests
             ["Athlete"] = "Runner A"
         };
 
+        var alertRules = new List<StopwatchAlertRule>
+        {
+            new(Guid.NewGuid(), "10m Mark", TimeSpan.FromMinutes(10), false, false, "Alert_01", true),
+            new(Guid.NewGuid(), "+20m Repeat", TimeSpan.FromMinutes(20), true, true, "Alert_02", true)
+        };
+
         var session = new StopwatchSessionItem(
             Id: sessionId,
             Name: "Restored Race",
             Metadata: metadata,
             TotalElapsed: TimeSpan.FromSeconds(120), // 120s accumulated before shutdown
             IsRunning: true,
-            Laps: laps
+            Laps: laps,
+            AlertRules: alertRules
         );
 
         repo.SaveSession(session, shutdownStartUnix);
@@ -49,6 +56,11 @@ public class StopwatchPersistenceTests
         Assert.Equal(sessionId, item.Id);
         Assert.Equal(120.0, item.AccumulatedSeconds, precision: 3);
         Assert.Equal(2, item.Laps.Count);
+        Assert.NotNull(item.AlertRules);
+        Assert.Equal(2, item.AlertRules.Count);
+        Assert.Equal("10m Mark", item.AlertRules[0].Label);
+        Assert.True(item.AlertRules[1].IsRelativeToLastAlert);
+        Assert.True(item.AlertRules[1].IsRepeating);
 
         // Verify LapTicks & TotalTicks use Stopwatch.Frequency (not hardcoded 10 MHz TimeSpan.TicksPerSecond)
         Assert.Equal((long)Math.Round(45.0 * Stopwatch.Frequency), item.Laps[0].LapTicks);
@@ -88,4 +100,4 @@ public class StopwatchPersistenceTests
         long remaining = (long)cmd.ExecuteScalar()!;
         Assert.Equal(0, remaining);
     }
-}
+}

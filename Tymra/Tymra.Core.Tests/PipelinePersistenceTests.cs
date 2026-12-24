@@ -38,6 +38,22 @@ public class PipelinePersistenceTests
     }
 
     [Fact]
+    public void SaveAndLoadGraph_PreservesTriggerMode()
+    {
+        using var db = TestDatabase.Create("pipe_mode");
+        var repo = new PipelinePersistenceRepository(db.DbPath);
+
+        Guid n1 = Guid.NewGuid();
+        Guid n2 = Guid.NewGuid();
+        repo.SaveNode(new PipelineNodeItem(n1, "Continue Node", TimeSpan.FromMinutes(5), TimeSpan.FromMinutes(5), 0, PipelineNodeStatus.Idle, 0, 0, Array.Empty<Guid>(), Array.Empty<Guid>(), "", "", "Alert_01", PipelineTriggerMode.FirstInputContinue), 1700000000);
+        repo.SaveNode(new PipelineNodeItem(n2, "Restart Node", TimeSpan.FromMinutes(5), TimeSpan.FromMinutes(5), 0, PipelineNodeStatus.Idle, 100, 0, Array.Empty<Guid>(), Array.Empty<Guid>(), "", "", "Alert_01", PipelineTriggerMode.FirstInputRestart), 1700000000);
+
+        var (nodes, _, _) = repo.LoadGraph();
+        Assert.Equal(PipelineTriggerMode.FirstInputContinue, nodes.Find(n => n.Id == n1)!.TriggerMode);
+        Assert.Equal(PipelineTriggerMode.FirstInputRestart, nodes.Find(n => n.Id == n2)!.TriggerMode);
+    }
+
+    [Fact]
     public void LoadGraph_PrefersRunningNodeTimestampOverNewerIdleNode()
     {
         using var db = TestDatabase.Create("pipe_ts");

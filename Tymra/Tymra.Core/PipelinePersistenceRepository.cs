@@ -27,8 +27,8 @@ public class PipelinePersistenceRepository
 
         using var cmd = connection.CreateCommand();
         cmd.CommandText = """
-            INSERT INTO PipelineNodes (Id, Title, TargetDurationSeconds, RemainingDurationSeconds, Status, PositionX, PositionY, ExecutablePath, ExecutableArgs, LastUpdatedUnix, SoundName)
-            VALUES (@id, @title, @targetDurationSec, @remainingDurationSec, @status, @posX, @posY, @execPath, @execArgs, @lastUpdatedUnix, @soundName)
+            INSERT INTO PipelineNodes (Id, Title, TargetDurationSeconds, RemainingDurationSeconds, Status, PositionX, PositionY, ExecutablePath, ExecutableArgs, LastUpdatedUnix, SoundName, TriggerMode)
+            VALUES (@id, @title, @targetDurationSec, @remainingDurationSec, @status, @posX, @posY, @execPath, @execArgs, @lastUpdatedUnix, @soundName, @triggerMode)
             ON CONFLICT(Id) DO UPDATE SET
                 Title = excluded.Title,
                 TargetDurationSeconds = excluded.TargetDurationSeconds,
@@ -39,7 +39,8 @@ public class PipelinePersistenceRepository
                 ExecutablePath = excluded.ExecutablePath,
                 ExecutableArgs = excluded.ExecutableArgs,
                 LastUpdatedUnix = excluded.LastUpdatedUnix,
-                SoundName = excluded.SoundName;
+                SoundName = excluded.SoundName,
+                TriggerMode = excluded.TriggerMode;
             """;
 
         cmd.Parameters.AddWithValue("@id", node.Id.ToString());
@@ -53,6 +54,7 @@ public class PipelinePersistenceRepository
         cmd.Parameters.AddWithValue("@execArgs", node.ExecutableArgs ?? "");
         cmd.Parameters.AddWithValue("@lastUpdatedUnix", lastUpdatedUnix);
         cmd.Parameters.AddWithValue("@soundName", string.IsNullOrWhiteSpace(node.SoundName) ? "Alert_01" : node.SoundName);
+        cmd.Parameters.AddWithValue("@triggerMode", (int)node.TriggerMode);
 
         cmd.ExecuteNonQuery();
     }
@@ -152,7 +154,7 @@ public class PipelinePersistenceRepository
         // Single read transaction guarantees a consistent snapshot of nodes and connections.
         using var transaction = connection.BeginTransaction();
 
-        var nodesDict = new Dictionary<Guid, (string Title, double TargetSec, double RemSec, int Status, double PosX, double PosY, string ExecPath, string ExecArgs, string SoundName)>();
+        var nodesDict = new Dictionary<Guid, (string Title, double TargetSec, double RemSec, int Status, double PosX, double PosY, string ExecPath, string ExecArgs, string SoundName, PipelineTriggerMode TriggerMode)>();
         var nodeLastUpdatedUnix = new Dictionary<Guid, long>();
         var connections = new List<(Guid Source, Guid Target)>();
         long maxLastUpdatedUnix = 0;
@@ -161,7 +163,7 @@ public class PipelinePersistenceRepository
         using (var cmd = connection.CreateCommand())
         {
             cmd.Transaction = transaction;
-            cmd.CommandText = "SELECT Id, Title, TargetDurationSeconds, RemainingDurationSeconds, Status, PositionX, PositionY, ExecutablePath, ExecutableArgs, LastUpdatedUnix, SoundName FROM PipelineNodes;";
+            cmd.CommandText = "SELECT Id, Title, TargetDurationSeconds, RemainingDurationSeconds, Status, PositionX, PositionY, ExecutablePath, ExecutableArgs, LastUpdatedUnix, SoundName, TriggerMode FROM PipelineNodes;";
             using var reader = cmd.ExecuteReader();
 
             while (reader.Read())
@@ -187,6 +189,10 @@ public class PipelinePersistenceRepository
                 long lastUpdated = reader.IsDBNull(9) ? 0L : reader.GetInt64(9);
                 string rawSound = reader.IsDBNull(10) ? "" : reader.GetString(10);
                 string soundName = string.IsNullOrWhiteSpace(rawSound) ? "Alert_01" : rawSound;
+                int rawTriggerMode = reader.IsDBNull(11) ? 0 : reader.GetInt32(11);
+                var triggerMode = Enum.IsDefined(typeof(PipelineTriggerMode), rawTriggerMode)
+                    ? (PipelineTriggerMode)rawTriggerMode
+                    : PipelineTriggerMode.WaitForAll;
 
                 if (lastUpdated > maxLastUpdatedUnix) maxLastUpdatedUnix = lastUpdated;
                 if (statusInt == (int)PipelineNodeStatus.Running && lastUpdated > maxRunningLastUpdatedUnix)
@@ -194,7 +200,7 @@ public class PipelinePersistenceRepository
                     maxRunningLastUpdatedUnix = lastUpdated;
                 }
 
-                nodesDict[id] = (title, targetSec, remainingSec, statusInt, posX, posY, execPath, execArgs, soundName);
+                nodesDict[id] = (title, targetSec, remainingSec, statusInt, posX, posY, execPath, execArgs, soundName, triggerMode);
                 nodeLastUpdatedUnix[id] = lastUpdated;
             }
         }
@@ -257,7 +263,8 @@ public class PipelinePersistenceRepository
                 ParentNodeIds: parentsMap[id],
                 ExecutablePath: data.ExecPath,
                 ExecutableArgs: data.ExecArgs,
-                SoundName: data.SoundName
+                SoundName: data.SoundName,
+                TriggerMode: data.TriggerMode
             ));
         }
 

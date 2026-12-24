@@ -303,6 +303,7 @@ namespace Tymra.UI
             base.OnNavigatedFrom(e);
             StickyAlarmService.OnItemDismissed -= HandleItemDismissed;
             _renderTimer.Stop();
+            SoundManager.StopSound();
         }
 
         private void RestoreAndSyncTimersFromDb()
@@ -799,11 +800,13 @@ namespace Tymra.UI
             }
         }
 
-        private void SoundComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        private void SoundPicker_SoundChanged(object? sender, string soundName)
         {
             if (_isSyncing) return;
-            if (sender is ComboBox cb && cb.Tag is Guid id && cb.SelectedItem is string soundName)
+            if (sender is FrameworkElement fe && fe.Tag is Guid id)
             {
+                var vm = FindVm(id);
+                if (vm != null) vm.SelectedSound = soundName;
                 var engine = MainWindow.Current?.CountdownEngine;
                 var current = engine?.GetTimer(id);
                 if (current != null && string.Equals(current.SoundName, soundName, StringComparison.Ordinal)) return;

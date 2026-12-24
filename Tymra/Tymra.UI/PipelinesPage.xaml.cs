@@ -183,6 +183,60 @@ namespace Tymra.UI
 
         public IReadOnlyList<string> AvailableSounds { get; set; } = new List<string>();
 
+        private PipelineTriggerMode _triggerMode = PipelineTriggerMode.WaitForAll;
+        public PipelineTriggerMode TriggerMode
+        {
+            get => _triggerMode;
+            set
+            {
+                _triggerMode = value;
+                OnPropertyChanged(nameof(TriggerMode));
+                OnPropertyChanged(nameof(TriggerModeIndex));
+                OnPropertyChanged(nameof(TriggerModeBadgeText));
+                OnPropertyChanged(nameof(TriggerModeTooltip));
+            }
+        }
+
+        public int TriggerModeIndex
+        {
+            get => (int)_triggerMode;
+            set
+            {
+                if (Enum.IsDefined(typeof(PipelineTriggerMode), value))
+                {
+                    TriggerMode = (PipelineTriggerMode)value;
+                }
+            }
+        }
+
+        private int _parentCount;
+        public int ParentCount
+        {
+            get => _parentCount;
+            set
+            {
+                _parentCount = value;
+                OnPropertyChanged(nameof(ParentCount));
+                OnPropertyChanged(nameof(MultiInputVisibility));
+            }
+        }
+
+        public Visibility MultiInputVisibility => ParentCount >= 2 ? Visibility.Visible : Visibility.Collapsed;
+
+        public string TriggerModeBadgeText => TriggerMode switch
+        {
+            PipelineTriggerMode.FirstInputContinue => "OR · CONTINUE",
+            PipelineTriggerMode.FirstInputRestart => "OR · RESTART",
+            _ => "AND · WAIT ALL"
+        };
+
+        public string TriggerModeTooltip => TriggerMode switch
+        {
+            PipelineTriggerMode.FirstInputContinue => "Starts when the first input finishes; ignores subsequent inputs while running.",
+            PipelineTriggerMode.FirstInputRestart => "Starts when the first input finishes; restarts from full duration whenever another input finishes.",
+            _ => "Waits until every connected input step finishes before starting."
+        };
+
         public Visibility AutomationIndicatorVisibility => string.IsNullOrWhiteSpace(ExecutablePath) ? Visibility.Collapsed : Visibility.Visible;
         public DateTime StatusHintUntilUtc { get; set; } = DateTime.MinValue;
         public Visibility RingingDisplayVisibility => Status == PipelineNodeStatus.Completed ? Visibility.Visible : Visibility.Collapsed;
@@ -291,6 +345,7 @@ namespace Tymra.UI
             base.OnNavigatedFrom(e);
             StickyAlarmService.OnItemDismissed -= HandleItemDismissed;
             _renderTimer.Stop();
+            SoundManager.StopSound();
             EndDrag();
         }
 
@@ -360,6 +415,8 @@ namespace Tymra.UI
                         ExecutablePath = n.ExecutablePath,
                         ExecutableArgs = n.ExecutableArgs,
                         SelectedSound = n.SoundName,
+                        TriggerMode = n.TriggerMode,
+                        ParentCount = n.ParentNodeIds.Count,
                         Status = n.Status,
                         ProgressPercentage = n.ProgressPercentage,
                         PlayPauseGlyph = n.Status == PipelineNodeStatus.Running ? "\uE769" : "\uE768",
@@ -414,6 +471,8 @@ namespace Tymra.UI
 
                     var item = engine.GetNode(vm.Id);
                     var connectedTargets = item?.TargetNodeIds ?? new List<Guid>();
+                    vm.ParentCount = item?.ParentNodeIds.Count ?? 0;
+                    if (item != null) vm.TriggerMode = item.TriggerMode;
 
                     foreach (var other in _nodeViewModels)
                     {
@@ -466,6 +525,11 @@ namespace Tymra.UI
                         requiresCableRedraw = true;
                         if (item.Status == PipelineNodeStatus.Running)
                         {
+                            if (prevStatus == PipelineNodeStatus.Completed)
+                            {
+                                MainWindow.Current?.NotifiedCompletedPipelineNodes.Remove(item.Id);
+                                StickyAlarmService.ClearRingingItem(item.Id);
+                            }
                             PersistNodeToDb(item.Id);
                         }
                     }
@@ -947,6 +1011,13 @@ namespace Tymra.UI
                         repo.SaveConnection(sourceId, targetId);
                         RefreshDropdownsAndConnections();
                         DrawCables();
+
+                        // If the target node now receives 2+ upstream inputs, ask the user which fan-in logic to apply.
+                        var targetNode = engine.GetNode(targetId);
+                        if (targetNode != null && targetNode.ParentNodeIds.Count >= 2)
+                        {
+                            await PromptForMultiInputTriggerModeAsync(targetId, targetNode.Title, targetNode.ParentNodeIds.Count, targetNode.TriggerMode);
+                        }
                     }
                     else
                     {
@@ -986,6 +1057,100 @@ namespace Tymra.UI
             catch (Exception ex)
             {
                 AppLogger.LogError("PIPELINE_CONNECT", $"Failed to connect pipeline nodes: {ex.Message}");
+            }
+        }
+
+        private async Task PromptForMultiInputTriggerModeAsync(Guid targetNodeId, string targetTitle, int inputCount, PipelineTriggerMode currentMode)
+        {
+            if (_isDialogOpen || this.XamlRoot == null) return;
+
+            var waitAllRadio = new RadioButton
+            {
+                Content = "Wait for all input timers to finish (AND)\nStarts only after every connected input step has completed.",
+                GroupName = "PipelineTriggerPolicy",
+                IsChecked = currentMode == PipelineTriggerMode.WaitForAll
+            };
+            var firstContinueRadio = new RadioButton
+            {
+                Content = "Start on first input & continue (OR)\nStarts when the first input finishes; ignores later inputs while running.",
+                GroupName = "PipelineTriggerPolicy",
+                IsChecked = currentMode == PipelineTriggerMode.FirstInputContinue
+            };
+            var firstRestartRadio = new RadioButton
+            {
+                Content = "Start on first input & restart on next input (OR + Restart)\nStarts when the first input finishes; restarts from the beginning whenever another input finishes.",
+                GroupName = "PipelineTriggerPolicy",
+                IsChecked = currentMode == PipelineTriggerMode.FirstInputRestart
+            };
+
+            var contentPanel = new StackPanel
+            {
+                Spacing = 10,
+                Children =
+                {
+                    new TextBlock
+                    {
+                        Text = $"'{targetTitle}' now has {inputCount} input timers feeding into it. Choose what should happen when those input timers run out:",
+                        TextWrapping = TextWrapping.Wrap
+                    },
+                    waitAllRadio,
+                    firstContinueRadio,
+                    firstRestartRadio
+                }
+            };
+
+            _isDialogOpen = true;
+            try
+            {
+                var dialog = new ContentDialog
+                {
+                    Title = "Multiple Input Timers Behavior",
+                    Content = contentPanel,
+                    PrimaryButtonText = "Apply Behavior",
+                    CloseButtonText = "Keep Current",
+                    DefaultButton = ContentDialogButton.Primary,
+                    XamlRoot = this.XamlRoot
+                };
+
+                if (await dialog.ShowAsync() == ContentDialogResult.Primary)
+                {
+                    PipelineTriggerMode chosen = PipelineTriggerMode.WaitForAll;
+                    if (firstContinueRadio.IsChecked == true) chosen = PipelineTriggerMode.FirstInputContinue;
+                    else if (firstRestartRadio.IsChecked == true) chosen = PipelineTriggerMode.FirstInputRestart;
+
+                    MainWindow.Current?.PipelineEngine.SetTriggerMode(targetNodeId, chosen);
+                    var targetVm = FindVm(targetNodeId);
+                    if (targetVm != null)
+                    {
+                        targetVm.TriggerMode = chosen;
+                    }
+                    PersistNodeToDb(targetNodeId);
+                }
+            }
+            catch (Exception ex)
+            {
+                AppLogger.LogError("PIPELINE_TRIGGER_MODE", $"Failed to display multi-input trigger dialog: {ex.Message}");
+            }
+            finally
+            {
+                _isDialogOpen = false;
+            }
+        }
+
+        private void TriggerModeComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (_isSyncing) return;
+            if (sender is ComboBox cb && cb.Tag is Guid id && cb.SelectedIndex >= 0 && Enum.IsDefined(typeof(PipelineTriggerMode), cb.SelectedIndex))
+            {
+                var mode = (PipelineTriggerMode)cb.SelectedIndex;
+                var engine = MainWindow.Current?.PipelineEngine;
+                var current = engine?.GetNode(id);
+                if (current != null && current.TriggerMode == mode) return;
+
+                engine?.SetTriggerMode(id, mode);
+                var vm = FindVm(id);
+                if (vm != null) vm.TriggerMode = mode;
+                PersistNodeToDb(id);
             }
         }
 
@@ -1049,6 +1214,17 @@ namespace Tymra.UI
             if (_isSyncing) return;
             if (sender is TextBox tb && tb.Tag is Guid id && FindVm(id) is PipelineNodeViewModel vm)
             {
+                // Sync directly from tb.Text in case LostFocus fires before TwoWay binding updates VM
+                string header = tb.Header?.ToString() ?? "";
+                if (header.Contains("Path", StringComparison.OrdinalIgnoreCase))
+                {
+                    vm.ExecutablePath = tb.Text ?? "";
+                }
+                else if (header.Contains("Arguments", StringComparison.OrdinalIgnoreCase))
+                {
+                    vm.ExecutableArgs = tb.Text ?? "";
+                }
+
                 var engine = MainWindow.Current?.PipelineEngine;
                 engine?.SetAutomation(id, vm.ExecutablePath, vm.ExecutableArgs);
                 PersistNodeToDb(id);
@@ -1263,11 +1439,13 @@ namespace Tymra.UI
             }
         }
 
-        private void SoundComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        private void SoundPicker_SoundChanged(object? sender, string soundName)
         {
             if (_isSyncing) return;
-            if (sender is ComboBox cb && cb.Tag is Guid id && cb.SelectedItem is string soundName)
+            if (sender is FrameworkElement fe && fe.Tag is Guid id)
             {
+                var vm = FindVm(id);
+                if (vm != null) vm.SelectedSound = soundName;
                 var engine = MainWindow.Current?.PipelineEngine;
                 var current = engine?.GetNode(id);
                 if (current != null && string.Equals(current.SoundName, soundName, StringComparison.Ordinal)) return;

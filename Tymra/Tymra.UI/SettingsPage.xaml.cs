@@ -56,7 +56,7 @@ namespace Tymra.UI
                 ColorModeComboBox.SelectedIndex = Math.Clamp(savedColorMode, 0, ColorModeComboBox.Items.Count - 1);
 
                 // Load Diagnostic Logging Level (0 = Off, 1 = Error, 2 = Warn, 3 = Info, 4 = Debug, 5 = Trace)
-                int savedLogLevel = repo.GetIntSetting("DiagnosticLogLevel", (int)LogLevel.Debug);
+                int savedLogLevel = Math.Clamp(repo.GetIntSetting("DiagnosticLogLevel", (int)LogLevel.Debug), 0, 5);
                 AppLogger.CurrentLevel = (LogLevel)savedLogLevel;
 
                 LoggingToggle.IsOn = savedLogLevel > 0;

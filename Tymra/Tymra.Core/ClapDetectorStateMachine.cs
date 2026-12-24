@@ -26,6 +26,48 @@ public class ClapDetectorStateMachine
     public double SettleWindowMs { get; set; } = 150;
     public float SettleRatio { get; set; } = 0.35f;
 
+    /// <summary>
+    /// Maps a user-facing 0-100% sensitivity slider (higher = easier to trigger with a light clap)
+    /// onto a perceptual linear peak amplitude threshold matching a sqrt audio level meter.
+    /// </summary>
+    public static double CalculateLinearThresholdFromSensitivity(double sensitivityPercent)
+    {
+        double clamped = double.IsFinite(sensitivityPercent) ? Math.Clamp(sensitivityPercent, 0.0, 100.0) : 65.0;
+        double normalized = (100.0 - clamped) / 100.0; // 0.0 = max sensitivity, 1.0 = min sensitivity
+        // Perceptual curve: 100% -> ~0.008 (~9% meter), 65% -> ~0.062 (~25% meter), 0% -> ~0.558 (~75% meter)
+        return 0.008 + Math.Pow(normalized, 2.2) * 0.55;
+    }
+
+    /// <summary>
+    /// Returns the approximate visual meter percentage (0-100 on sqrt meter) at which a clap triggers.
+    /// </summary>
+    public static double CalculateMeterTriggerPercent(double sensitivityPercent)
+    {
+        double linear = CalculateLinearThresholdFromSensitivity(sensitivityPercent);
+        return Math.Clamp(Math.Sqrt(linear) * 100.0, 0.0, 100.0);
+    }
+
+    /// <summary>
+    /// Tunes onset ratio and room-reverb envelope tolerances for real-world microphones based on sensitivity (0-100%).
+    /// </summary>
+    public void ApplyRealWorldSensitivity(double sensitivityPercent)
+    {
+        double clamped = double.IsFinite(sensitivityPercent) ? Math.Clamp(sensitivityPercent, 0.0, 100.0) : 65.0;
+        double normalized = (100.0 - clamped) / 100.0;
+
+        lock (_lock)
+        {
+            // Higher sensitivity lowers the required spike-over-background ratio so normal claps trigger comfortably
+            // even with mild room/USB-mic noise floors, while low sensitivity demands sharp loud claps.
+            OnsetRatio = (float)(1.8 + normalized * 3.7); // 1.8x at 100%, ~3.1x at 65%, 5.5x at 0%
+            AttackMaxMs = 80.0;
+            DecayRatio = 0.55f;
+            DecayMaxMs = 180.0;
+            SettleWindowMs = 80.0;
+            SettleRatio = 0.60f;
+        }
+    }
+
     public ClapState CurrentState
     {
         get
@@ -185,4 +227,4 @@ public class ClapDetectorStateMachine
         clockMovedBack = false;
         return elapsedMs;
     }
-}
+}

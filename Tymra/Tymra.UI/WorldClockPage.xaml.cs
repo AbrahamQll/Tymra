@@ -6,6 +6,7 @@ using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.ComponentModel;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
@@ -187,6 +188,7 @@ namespace Tymra.UI
         private readonly MultiPeerNtpEngine _ntpEngine;
         private WorldCityPersistenceRepository? _repository;
         private System.Threading.CancellationTokenSource? _ntpCts;
+        private bool _isDialogOpen;
         private readonly Dictionary<string, SolidColorBrush> _zoneBrushCache = new(StringComparer.OrdinalIgnoreCase);
 
         private static readonly SolidColorBrush TodayBgBrush = new(Windows.UI.Color.FromArgb(30, 0, 180, 255));
@@ -280,6 +282,7 @@ namespace Tymra.UI
             base.OnNavigatedFrom(e);
             _renderTimer.Stop();
             _ntpCts?.Cancel();
+            SoundManager.StopSound();
         }
 
         private void RestoreAndSyncCitiesFromDb()
@@ -360,8 +363,8 @@ namespace Tymra.UI
                 var vm = _cityViewModels[i];
 
                 string countryAndOffset = $"{city.CountryName} · {city.OffsetLabel}";
-                string formattedTime = city.CurrentLocalTime.ToString("h:mm:ss tt");
-                string formattedDate = city.CurrentLocalTime.ToString("dddd, MMM d, yyyy");
+                string formattedTime = city.CurrentLocalTime.ToString("h:mm:ss tt", CultureInfo.InvariantCulture);
+                string formattedDate = city.CurrentLocalTime.ToString("dddd, MMM d, yyyy", CultureInfo.InvariantCulture);
 
                 if (vm.Id != city.Id) vm.Id = city.Id;
                 if (vm.CityName != city.CityName) vm.CityName = city.CityName;
@@ -410,7 +413,7 @@ namespace Tymra.UI
                     DateTime riseLocal = TimeZoneInfo.ConvertTimeFromUtc(riseUtc, tz);
                     DateTime setLocal = TimeZoneInfo.ConvertTimeFromUtc(setUtc, tz);
 
-                    solarTimes = $"Rise {riseLocal:h:mm tt} · Set {setLocal:h:mm tt}";
+                    solarTimes = string.Create(CultureInfo.InvariantCulture, $"Rise {riseLocal:h:mm tt} · Set {setLocal:h:mm tt}");
                 }
                 else
                 {
@@ -556,6 +559,131 @@ namespace Tymra.UI
                     RefreshCityCards(ChronosControl.CurrentScrubbedUtc);
                     ChronosControl.RefreshMatrix();
                 }
+            }
+        }
+
+        private async void CreateCityAlarm_Click(object sender, RoutedEventArgs e)
+        {
+            if (_isDialogOpen || this.XamlRoot == null) return;
+            if (sender is not Button btn || btn.Tag is not Guid cityId) return;
+
+            _isDialogOpen = true;
+            try
+            {
+                var worldEngine = MainWindow.Current?.WorldClockEngine;
+                var alarmEngine = MainWindow.Current?.AlarmEngine;
+                var alarmRepo = MainWindow.Current?.AlarmRepository;
+                if (worldEngine == null || alarmEngine == null || alarmRepo == null) return;
+
+                var city = worldEngine.GetScrubbedCities(DateTime.UtcNow).FirstOrDefault(c => c.Id == cityId);
+                if (city == null) return;
+
+                var sounds = SoundManager.GetAvailableSounds();
+                string defaultSound = sounds.FirstOrDefault(s => !s.StartsWith("None", StringComparison.OrdinalIgnoreCase)) ?? "Alert_01";
+
+                var titleBox = new TextBox
+                {
+                    Header = "Alarm Label",
+                    Text = $"{city.CityName} Alarm"
+                };
+                var timePicker = new TimePicker
+                {
+                    Header = $"Time in {city.CityName} ({city.OffsetLabel})",
+                    Time = new TimeSpan(9, 0, 0),
+                    HorizontalAlignment = HorizontalAlignment.Stretch
+                };
+                var repeatBox = new ComboBox
+                {
+                    Header = "Repeat",
+                    HorizontalAlignment = HorizontalAlignment.Stretch,
+                    Items =
+                    {
+                        new ComboBoxItem { Content = "Once" },
+                        new ComboBoxItem { Content = "Everyday" },
+                        new ComboBoxItem { Content = "Weekdays (Mon-Fri)" },
+                        new ComboBoxItem { Content = "Weekends (Sat-Sun)" }
+                    }
+                };
+                repeatBox.SelectedIndex = 0;
+
+                var soundPicker = new SoundPickerControl
+                {
+                    AvailableSounds = sounds,
+                    SelectedSound = defaultSound,
+                    HorizontalAlignment = HorizontalAlignment.Stretch
+                };
+                var soundSection = new StackPanel
+                {
+                    Spacing = 4,
+                    Children =
+                    {
+                        new TextBlock { Text = "Alert Tone", FontSize = 12 },
+                        soundPicker
+                    }
+                };
+
+                var panel = new StackPanel
+                {
+                    Spacing = 10,
+                    Width = 320,
+                    Children = { titleBox, timePicker, repeatBox, soundSection }
+                };
+
+                var dialog = new ContentDialog
+                {
+                    Title = $"Set Alarm for {city.CityName}",
+                    Content = panel,
+                    PrimaryButtonText = "Create Alarm",
+                    CloseButtonText = "Cancel",
+                    DefaultButton = ContentDialogButton.Primary,
+                    XamlRoot = this.XamlRoot
+                };
+
+                var result = await dialog.ShowAsync();
+                SoundManager.StopSound();
+
+                if (result == ContentDialogResult.Primary)
+                {
+                    var selectedTime = new TimeOnly(timePicker.Time.Hours, timePicker.Time.Minutes, 0);
+                    AlarmDays days = repeatBox.SelectedIndex switch
+                    {
+                        1 => AlarmDays.Everyday,
+                        2 => AlarmDays.Weekdays,
+                        3 => AlarmDays.Weekends,
+                        _ => AlarmDays.None
+                    };
+                    string chosenSound = string.IsNullOrWhiteSpace(soundPicker.SelectedSound) ? defaultSound : soundPicker.SelectedSound;
+                    string label = string.IsNullOrWhiteSpace(titleBox.Text) ? $"{city.CityName} Alarm" : titleBox.Text.Trim();
+                    string tzLabel = $"{city.CityName}, {city.CountryName}";
+
+                    Guid alarmId = alarmEngine.CreateAlarm(
+                        label,
+                        selectedTime,
+                        days,
+                        chosenSound,
+                        10,
+                        DateTime.Now,
+                        timeZoneId: city.TimeZoneId,
+                        timeZoneLabel: tzLabel);
+
+                    var created = alarmEngine.GetAlarm(alarmId);
+                    if (created != null)
+                    {
+                        alarmRepo.SaveAlarm(created);
+                        string countdown = AlarmEngine.FormatTimeUntil(created.NextOccurrence, DateTime.Now);
+                        NotificationService.SendTimerToast(
+                            $"{city.CityName} Alarm Created",
+                            $"'{created.Title}' set for {selectedTime.ToString("h:mm tt", CultureInfo.InvariantCulture)} ({city.CityName}) — {countdown}.");
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                AppLogger.LogError("WORLDCLOCK_ALARM", $"CreateCityAlarm_Click failed: {ex.Message}");
+            }
+            finally
+            {
+                _isDialogOpen = false;
             }
         }
 

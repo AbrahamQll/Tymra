@@ -26,8 +26,8 @@ public class AlarmPersistenceRepository
 
         using var cmd = connection.CreateCommand();
         cmd.CommandText = """
-            INSERT INTO Alarms (Id, Title, TimeOfDayTicks, Days, SoundName, IsEnabled, SnoozeMinutes, TargetOccurrenceUnix)
-            VALUES (@id, @title, @timeTicks, @days, @sound, @enabled, @snooze, @targetUnix)
+            INSERT INTO Alarms (Id, Title, TimeOfDayTicks, Days, SoundName, IsEnabled, SnoozeMinutes, TargetOccurrenceUnix, TimeZoneId, TimeZoneLabel)
+            VALUES (@id, @title, @timeTicks, @days, @sound, @enabled, @snooze, @targetUnix, @tzId, @tzLabel)
             ON CONFLICT(Id) DO UPDATE SET
                 Title = excluded.Title,
                 TimeOfDayTicks = excluded.TimeOfDayTicks,
@@ -35,7 +35,9 @@ public class AlarmPersistenceRepository
                 SoundName = excluded.SoundName,
                 IsEnabled = excluded.IsEnabled,
                 SnoozeMinutes = excluded.SnoozeMinutes,
-                TargetOccurrenceUnix = excluded.TargetOccurrenceUnix;
+                TargetOccurrenceUnix = excluded.TargetOccurrenceUnix,
+                TimeZoneId = excluded.TimeZoneId,
+                TimeZoneLabel = excluded.TimeZoneLabel;
             """;
 
         long? targetUnix = alarm.NextOccurrence.HasValue
@@ -50,6 +52,8 @@ public class AlarmPersistenceRepository
         cmd.Parameters.AddWithValue("@enabled", alarm.IsEnabled ? 1 : 0);
         cmd.Parameters.AddWithValue("@snooze", alarm.SnoozeMinutes);
         cmd.Parameters.AddWithValue("@targetUnix", (object?)targetUnix ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("@tzId", alarm.TimeZoneId ?? "");
+        cmd.Parameters.AddWithValue("@tzLabel", alarm.TimeZoneLabel ?? "");
 
         cmd.ExecuteNonQuery();
     }
@@ -88,7 +92,7 @@ public class AlarmPersistenceRepository
         long maxUnix = DateTimeOffset.MaxValue.ToUnixTimeSeconds();
 
         using var cmd = connection.CreateCommand();
-        cmd.CommandText = "SELECT Id, Title, TimeOfDayTicks, Days, SoundName, IsEnabled, SnoozeMinutes, TargetOccurrenceUnix FROM Alarms;";
+        cmd.CommandText = "SELECT Id, Title, TimeOfDayTicks, Days, SoundName, IsEnabled, SnoozeMinutes, TargetOccurrenceUnix, TimeZoneId, TimeZoneLabel FROM Alarms;";
         using var reader = cmd.ExecuteReader();
 
         while (reader.Read())
@@ -111,6 +115,8 @@ public class AlarmPersistenceRepository
             string sound = string.IsNullOrWhiteSpace(rawSound) ? "Alert_01" : rawSound;
             bool isEnabled = reader.GetInt32(5) == 1;
             int snooze = reader.GetInt32(6);
+            string tzId = reader.IsDBNull(8) ? "" : reader.GetString(8);
+            string tzLabel = reader.IsDBNull(9) ? "" : reader.GetString(9);
 
             var timeOfDay = new TimeOnly(ticks);
             var days = (AlarmDays)daysInt;
@@ -126,7 +132,7 @@ public class AlarmPersistenceRepository
                 }
                 else
                 {
-                    nextOccurrence = AlarmEngine.CalculateNextOccurrence(timeOfDay, days, DateTime.Now);
+                    nextOccurrence = AlarmEngine.CalculateNextOccurrence(timeOfDay, days, DateTime.Now, tzId);
                 }
             }
 
@@ -139,7 +145,9 @@ public class AlarmPersistenceRepository
                 IsEnabled: isEnabled,
                 SnoozeMinutes: snooze,
                 NextOccurrence: nextOccurrence,
-                IsRinging: false
+                IsRinging: false,
+                TimeZoneId: tzId,
+                TimeZoneLabel: tzLabel
             ));
         }
 

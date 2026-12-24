@@ -295,6 +295,15 @@ namespace Tymra.UI
                 }
             }
 
+            // 3c. Pre-load stopwatches from SQLite so background milestone/interval alerts work across all tabs
+            var loadedStopwatches = StopwatchRepository.LoadAllSessions();
+            foreach (var p in loadedStopwatches)
+            {
+                long deltaSec = p.IsRunning ? Math.Max(0, nowUnix - p.StartTimestampUnix) : 0;
+                TimeSpan restoredElapsed = TimeSpan.FromSeconds(Math.Max(0, p.AccumulatedSeconds) + deltaSec);
+                MultiStopwatchEngine.RestoreStopwatchSession(p.Id, p.Name, restoredElapsed, p.IsRunning, p.Laps, p.Metadata, p.AlertRules);
+            }
+
             // 4. Master Supervisor Ticker
             _masterSupervisorTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
             var notifiedTimers = new HashSet<Guid>();
@@ -339,6 +348,16 @@ namespace Tymra.UI
                     }
                 }
 
+                // Stopwatches Milestone & Interval Alerts Check (works even when user is on another tab)
+                var triggeredStopwatchAlerts = MultiStopwatchEngine.CheckAllAlerts();
+                foreach (var alert in triggeredStopwatchAlerts)
+                {
+                    AppLogger.LogInfo("SUPERVISOR_STOPWATCH", $"Stopwatch '{alert.StopwatchName}' alert '{alert.Label}' triggered at {alert.TriggerElapsed}.");
+                    SoundManager.PlaySound(alert.SoundName);
+                    string atStr = string.Create(CultureInfo.InvariantCulture, $"{(int)alert.TriggerElapsed.TotalHours:D2}:{alert.TriggerElapsed.Minutes:D2}:{alert.TriggerElapsed.Seconds:D2}");
+                    NotificationService.SendTimerToast($"⏱ {alert.StopwatchName}", $"Reached {atStr} — {alert.Label}");
+                }
+
                 // Pipelines Check (runs even when user is not on PipelinesPage)
                 var allNodes = PipelineEngine.GetAllNodes();
                 var activeIds = new HashSet<Guid>(allNodes.Count);
@@ -351,7 +370,12 @@ namespace Tymra.UI
 
                     if (node.Status == PipelineNodeStatus.Running && (!hadPrev || prevStatus != PipelineNodeStatus.Running))
                     {
-                        // Persist newly running nodes (including auto-started downstream children) immediately
+                        if (hadPrev && prevStatus == PipelineNodeStatus.Completed)
+                        {
+                            NotifiedCompletedPipelineNodes.Remove(node.Id);
+                            StickyAlarmService.ClearRingingItem(node.Id);
+                        }
+                        // Persist newly running nodes (including auto-started/restarted downstream children) immediately
                         AppLogger.LogDebug("SUPERVISOR_PIPELINE", $"Persisting newly running pipeline node '{node.Title}'.");
                         PipelineRepository.SaveNode(node, tickUnix);
                     }
@@ -419,7 +443,9 @@ namespace Tymra.UI
         {
             var completedUnix = new Dictionary<Guid, long>();
             var simStatus = new Dictionary<Guid, PipelineNodeStatus>(persistedNodes.Count);
+            var simTarget = new Dictionary<Guid, double>(persistedNodes.Count);
             var simRem = new Dictionary<Guid, double>(persistedNodes.Count);
+            var simMode = new Dictionary<Guid, PipelineTriggerMode>(persistedNodes.Count);
             var simStart = new Dictionary<Guid, double>();
             var targets = new Dictionary<Guid, List<Guid>>(persistedNodes.Count);
             var parents = new Dictionary<Guid, List<Guid>>(persistedNodes.Count);
@@ -427,7 +453,9 @@ namespace Tymra.UI
             foreach (var n in persistedNodes)
             {
                 simStatus[n.Id] = n.Status;
+                simTarget[n.Id] = Math.Max(0.0, n.TargetDuration.TotalSeconds);
                 simRem[n.Id] = Math.Max(0.0, n.RemainingDuration.TotalSeconds);
+                simMode[n.Id] = n.TriggerMode;
                 targets[n.Id] = new List<Guid>();
                 parents[n.Id] = new List<Guid>();
                 if (n.Status == PipelineNodeStatus.Running)
@@ -477,20 +505,37 @@ namespace Tymra.UI
                     var finishedId = cascadeQueue.Dequeue();
                     foreach (var tgtId in targets[finishedId])
                     {
-                        bool allParentsDone = parents[tgtId].All(p => simStatus[p] == PipelineNodeStatus.Completed);
-                        if (allParentsDone && (simStatus[tgtId] == PipelineNodeStatus.Idle || simStatus[tgtId] == PipelineNodeStatus.Paused))
+                        bool shouldTrigger;
+                        bool restartFull = false;
+                        switch (simMode[tgtId])
                         {
-                            if (simRem[tgtId] <= 0.0)
-                            {
-                                simStatus[tgtId] = PipelineNodeStatus.Completed;
-                                completedUnix[tgtId] = (long)Math.Floor(earliestFinish);
-                                cascadeQueue.Enqueue(tgtId);
-                            }
-                            else
-                            {
-                                simStatus[tgtId] = PipelineNodeStatus.Running;
-                                simStart[tgtId] = earliestFinish;
-                            }
+                            case PipelineTriggerMode.FirstInputContinue:
+                                shouldTrigger = simStatus[tgtId] == PipelineNodeStatus.Idle || simStatus[tgtId] == PipelineNodeStatus.Paused;
+                                break;
+                            case PipelineTriggerMode.FirstInputRestart:
+                                shouldTrigger = true;
+                                restartFull = simStatus[tgtId] == PipelineNodeStatus.Running || simStatus[tgtId] == PipelineNodeStatus.Completed;
+                                break;
+                            default:
+                                bool allParentsDone = parents[tgtId].All(p => simStatus[p] == PipelineNodeStatus.Completed);
+                                shouldTrigger = allParentsDone && (simStatus[tgtId] == PipelineNodeStatus.Idle || simStatus[tgtId] == PipelineNodeStatus.Paused);
+                                break;
+                        }
+
+                        if (!shouldTrigger) continue;
+                        if (restartFull) simRem[tgtId] = simTarget[tgtId];
+
+                        if (simRem[tgtId] <= 0.0)
+                        {
+                            simStatus[tgtId] = PipelineNodeStatus.Completed;
+                            simStart.Remove(tgtId);
+                            completedUnix[tgtId] = (long)Math.Floor(earliestFinish);
+                            cascadeQueue.Enqueue(tgtId);
+                        }
+                        else
+                        {
+                            simStatus[tgtId] = PipelineNodeStatus.Running;
+                            simStart[tgtId] = earliestFinish;
                         }
                     }
                 }

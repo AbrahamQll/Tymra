@@ -81,7 +81,7 @@ namespace Tymra.UI
                 sb.AppendLine($"{slot.FormattedUtcTime} · {slot.StatusDescription}");
                 foreach (var city in slot.CitySnapshots)
                 {
-                    sb.AppendLine($"• {city.CityName}: {city.CityTime:h:mm tt} ({city.Zone})");
+                    sb.AppendLine(string.Create(CultureInfo.InvariantCulture, $"• {city.CityName}: {city.CityTime:h:mm tt} ({city.Zone})"));
                 }
 
                 Brush brush = slot.Status switch
@@ -108,7 +108,7 @@ namespace Tymra.UI
             if (currentActiveSlot != null && MatrixStatusText != null && MatrixStatusPill != null && MatrixDescriptionText != null)
             {
                 MatrixStatusText.Text = currentActiveSlot.StatusDescription;
-                MatrixDescriptionText.Text = $"At {_scrubbedUtcTime:HH:mm} UTC: {currentActiveSlot.StatusDescription}";
+                MatrixDescriptionText.Text = string.Create(CultureInfo.InvariantCulture, $"At {_scrubbedUtcTime:HH:mm} UTC: {currentActiveSlot.StatusDescription}");
 
                 MatrixStatusPill.Background = currentActiveSlot.Status switch
                 {
@@ -217,7 +217,7 @@ namespace Tymra.UI
 
             if (SelectedSlotSummaryText != null)
             {
-                SelectedSlotSummaryText.Text = $"Target Selection: {local:dddd, MMM d} at {local:h:mm tt} (Local)";
+                SelectedSlotSummaryText.Text = string.Create(CultureInfo.InvariantCulture, $"Target Selection: {local:dddd, MMM d} at {local:h:mm tt} (Local)");
             }
 
             if (ExportCountdownPreviewText != null && DateTime.UtcNow >= _validationHintUntilUtc)
@@ -253,7 +253,7 @@ namespace Tymra.UI
                 if (engine == null || repo == null) return;
 
                 Guid id = engine.CreateAlarm(
-                    $"Meeting: {local:MMM d, h:mm tt}",
+                    string.Create(CultureInfo.InvariantCulture, $"Meeting: {local:MMM d, h:mm tt}"),
                     timeOfDay,
                     AlarmDays.None,
                     "Alert_01",
@@ -265,11 +265,12 @@ namespace Tymra.UI
                 {
                     repo.SaveAlarm(item);
                     string countdown = AlarmEngine.FormatTimeUntil(item.NextOccurrence, DateTime.Now);
-                    NotificationService.SendTimerToast("Meeting Alarm Scheduled", $"Alarm created for {local:dddd h:mm:ss tt} ({countdown}).");
+                    string localFormatted = local.ToString("dddd h:mm:ss tt", CultureInfo.InvariantCulture);
+                    NotificationService.SendTimerToast("Meeting Alarm Scheduled", $"Alarm created for {localFormatted} ({countdown}).");
                     _validationHintUntilUtc = DateTime.UtcNow.AddSeconds(3);
                     if (ExportCountdownPreviewText != null)
                     {
-                        ExportCountdownPreviewText.Text = $"✓ Alarm saved for {local:dddd h:mm:ss tt} ({countdown}).";
+                        ExportCountdownPreviewText.Text = $"✓ Alarm saved for {localFormatted} ({countdown}).";
                     }
                     await System.Threading.Tasks.Task.Delay(3000);
                     if (DateTime.UtcNow >= _validationHintUntilUtc)
@@ -326,7 +327,7 @@ namespace Tymra.UI
 
             foreach (var c in cities)
             {
-                sb.AppendLine($"• {c.CityName} ({c.CountryName}): {c.CurrentLocalTime:h:mm tt, ddd MMM d} ({c.OffsetLabel})");
+                sb.AppendLine(string.Create(CultureInfo.InvariantCulture, $"• {c.CityName} ({c.CountryName}): {c.CurrentLocalTime:h:mm tt, ddd MMM d} ({c.OffsetLabel})"));
             }
 
             CopyToClipboardWithFeedback(sb.ToString(), sender as Button);

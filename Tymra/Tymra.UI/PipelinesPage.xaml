@@ -2,6 +2,7 @@
     x:Class="Tymra.UI.PipelinesPage"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:Tymra.UI"
     xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     mc:Ignorable="d">
@@ -239,10 +240,13 @@
                                     <Button Tag="{Binding Id}" Click="QuickClear_Click" Content="Clear" FontSize="10" Padding="5,2" CornerRadius="8"/>
                                 </StackPanel>
 
-                                <!-- Status Badge & Automation Indicator -->
-                                <StackPanel Grid.Row="3" Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center">
+                                <!-- Status Badge, Multi-Input Trigger Mode & Automation Indicator -->
+                                <StackPanel Grid.Row="3" Orientation="Horizontal" Spacing="6" HorizontalAlignment="Center">
                                     <Border Background="{Binding StatusBackgroundBrush}" CornerRadius="4" Padding="8,2">
                                         <TextBlock Text="{Binding StatusText}" FontSize="11" FontWeight="Bold" Foreground="White"/>
+                                    </Border>
+                                    <Border Visibility="{Binding MultiInputVisibility}" Background="#6B46C1" CornerRadius="4" Padding="6,2" ToolTipService.ToolTip="{Binding TriggerModeTooltip}">
+                                        <TextBlock Text="{Binding TriggerModeBadgeText}" FontSize="10" FontWeight="SemiBold" Foreground="White"/>
                                     </Border>
                                     <Border Visibility="{Binding AutomationIndicatorVisibility}" Background="{ThemeResource AccentFillColorDefaultBrush}" CornerRadius="4" Padding="6,2" ToolTipService.ToolTip="Script Automation Configured">
                                         <FontIcon Glyph="&#xE756;" FontSize="10" Foreground="White"/>
@@ -304,6 +308,16 @@
                                                             </DataTemplate>
                                                         </ListView.ItemTemplate>
                                                     </ListView>
+
+                                                    <!-- Multi-Input Trigger Rule (shown when 2+ upstream steps feed into this step) -->
+                                                    <StackPanel Visibility="{Binding MultiInputVisibility}" Spacing="4" Margin="0,6,0,0">
+                                                        <TextBlock Text="When Multiple Inputs Finish:" FontSize="11" FontWeight="SemiBold" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                                                        <ComboBox Tag="{Binding Id}" SelectedIndex="{Binding TriggerModeIndex, Mode=TwoWay}" SelectionChanged="TriggerModeComboBox_SelectionChanged" HorizontalAlignment="Stretch">
+                                                            <ComboBoxItem Content="Wait for all inputs (AND)"/>
+                                                            <ComboBoxItem Content="Start on first &amp; continue (OR)"/>
+                                                            <ComboBoxItem Content="Start on first &amp; restart on next"/>
+                                                        </ComboBox>
+                                                    </StackPanel>
                                                 </StackPanel>
                                             </Flyout>
                                         </Button.Flyout>
@@ -327,10 +341,10 @@
 
                                 </StackPanel>
 
-                                <!-- Per-Card Alert Tone Selector -->
+                                <!-- Per-Card Alert Tone Selector (with inline Play/Pause inside dropdown) -->
                                 <StackPanel Grid.Row="5" Spacing="2">
                                     <TextBlock Text="Alert Tone" FontSize="10" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
-                                    <ComboBox Tag="{Binding Id}" ItemsSource="{Binding AvailableSounds}" SelectedItem="{Binding SelectedSound, Mode=TwoWay}" SelectionChanged="SoundComboBox_SelectionChanged" HorizontalAlignment="Stretch"/>
+                                    <local:SoundPickerControl Tag="{Binding Id}" AvailableSounds="{Binding AvailableSounds}" SelectedSound="{Binding SelectedSound, Mode=TwoWay}" SoundChanged="SoundPicker_SoundChanged" HorizontalAlignment="Stretch"/>
                                 </StackPanel>
                             </Grid>
                         </DataTemplate>

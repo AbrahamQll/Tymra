@@ -35,15 +35,34 @@ public class MicManager : IDisposable
     private AudioDeviceInputNode? _inputNode;
     private AudioFrameOutputNode? _frameOutputNode;
     private SpeechRecognizer? _speechRecognizer;
+    private DeviceWatcher? _deviceWatcher;
+    private bool _watcherEnumerationCompleted;
 
     private readonly ClapDetectorStateMachine _clapDetector = new();
     private readonly object _clapLock = new();
     private readonly object _audioLock = new();
     private readonly object _speechLock = new();
+    private readonly object _watcherLock = new();
 
     public volatile bool IsDetectionEnabled = true;
 
-    private double _clapThreshold = 0.30;
+    private double _clapSensitivityPercent = 65.0;
+    public double ClapSensitivityPercent
+    {
+        get => Volatile.Read(ref _clapSensitivityPercent);
+        set
+        {
+            double clamped = double.IsFinite(value) ? Math.Clamp(value, 0.0, 100.0) : 65.0;
+            Volatile.Write(ref _clapSensitivityPercent, clamped);
+            Volatile.Write(ref _clapThreshold, ClapDetectorStateMachine.CalculateLinearThresholdFromSensitivity(clamped));
+            lock (_clapLock)
+            {
+                _clapDetector.ApplyRealWorldSensitivity(clamped);
+            }
+        }
+    }
+
+    private double _clapThreshold = ClapDetectorStateMachine.CalculateLinearThresholdFromSensitivity(65.0);
     public double ClapThreshold
     {
         get => Volatile.Read(ref _clapThreshold);
@@ -74,9 +93,11 @@ public class MicManager : IDisposable
     public event Action? OnClapDetected;
     public event Action<string>? OnVoiceCommandRecognized;
     public event Action<string>? OnStatusChanged;
+    public event Action? OnAudioDevicesChanged;
 
     public MicManager()
     {
+        _clapDetector.ApplyRealWorldSensitivity(_clapSensitivityPercent);
         _clapDetector.OnClapDetected += () =>
         {
             if (IsDetectionEnabled)
@@ -88,11 +109,133 @@ public class MicManager : IDisposable
 
     public static async Task<IReadOnlyList<DeviceInformation>> GetAudioDevicesAsync()
     {
-        var devices = await DeviceInformation.FindAllAsync(MediaDevice.GetAudioCaptureSelector());
-        return devices;
+        var merged = new Dictionary<string, DeviceInformation>(StringComparer.OrdinalIgnoreCase);
+
+        try
+        {
+            // DeviceClass.AudioCapture discovers all active audio capture endpoints including USB headsets & communications mics.
+            var classDevices = await DeviceInformation.FindAllAsync(DeviceClass.AudioCapture);
+            foreach (var d in classDevices)
+            {
+                if (d.IsEnabled && !string.IsNullOrWhiteSpace(d.Id))
+                {
+                    merged[d.Id] = d;
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            AppLogger.LogWarning("MIC_ENUM", $"DeviceClass.AudioCapture enumeration warning: {ex.Message}");
+        }
+
+        try
+        {
+            var aqsDevices = await DeviceInformation.FindAllAsync(MediaDevice.GetAudioCaptureSelector());
+            foreach (var d in aqsDevices)
+            {
+                if (d.IsEnabled && !string.IsNullOrWhiteSpace(d.Id) && !merged.ContainsKey(d.Id))
+                {
+                    merged[d.Id] = d;
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            AppLogger.LogWarning("MIC_ENUM", $"MediaDevice.GetAudioCaptureSelector enumeration warning: {ex.Message}");
+        }
+
+        string? defaultCaptureId = null;
+        string? defaultCommId = null;
+        try { defaultCaptureId = MediaDevice.GetDefaultAudioCaptureId(AudioDeviceRole.Default); } catch { }
+        try { defaultCommId = MediaDevice.GetDefaultAudioCaptureId(AudioDeviceRole.Communications); } catch { }
+
+        return merged.Values
+            .OrderByDescending(d => string.Equals(d.Id, defaultCaptureId, StringComparison.OrdinalIgnoreCase))
+            .ThenByDescending(d => string.Equals(d.Id, defaultCommId, StringComparison.OrdinalIgnoreCase))
+            .ThenBy(d => d.Name, StringComparer.OrdinalIgnoreCase)
+            .ToList();
     }
 
-    public async Task InitializeAudioGraphAsync(DeviceInformation device)
+    public void StartDeviceWatcher()
+    {
+        lock (_watcherLock)
+        {
+            if (_isDisposed || _deviceWatcher != null) return;
+
+            try
+            {
+                _watcherEnumerationCompleted = false;
+                var watcher = DeviceInformation.CreateWatcher(DeviceClass.AudioCapture);
+                watcher.Added += DeviceWatcher_Changed;
+                watcher.Removed += DeviceWatcher_Removed;
+                watcher.Updated += DeviceWatcher_Updated;
+                watcher.EnumerationCompleted += DeviceWatcher_EnumerationCompleted;
+                watcher.Start();
+                _deviceWatcher = watcher;
+            }
+            catch (Exception ex)
+            {
+                AppLogger.LogWarning("MIC_WATCHER", $"Failed to start audio device watcher: {ex.Message}");
+            }
+        }
+    }
+
+    public void StopDeviceWatcher()
+    {
+        DeviceWatcher? watcher;
+        lock (_watcherLock)
+        {
+            watcher = _deviceWatcher;
+            _deviceWatcher = null;
+            _watcherEnumerationCompleted = false;
+        }
+
+        if (watcher == null) return;
+
+        try
+        {
+            watcher.Added -= DeviceWatcher_Changed;
+            watcher.Removed -= DeviceWatcher_Removed;
+            watcher.Updated -= DeviceWatcher_Updated;
+            watcher.EnumerationCompleted -= DeviceWatcher_EnumerationCompleted;
+            if (watcher.Status is DeviceWatcherStatus.Started or DeviceWatcherStatus.EnumerationCompleted)
+            {
+                watcher.Stop();
+            }
+        }
+        catch { }
+    }
+
+    private void DeviceWatcher_EnumerationCompleted(DeviceWatcher sender, object args)
+    {
+        _watcherEnumerationCompleted = true;
+    }
+
+    private void DeviceWatcher_Changed(DeviceWatcher sender, DeviceInformation args)
+    {
+        if (_watcherEnumerationCompleted && !_isDisposed)
+        {
+            OnAudioDevicesChanged?.Invoke();
+        }
+    }
+
+    private void DeviceWatcher_Removed(DeviceWatcher sender, DeviceInformationUpdate args)
+    {
+        if (_watcherEnumerationCompleted && !_isDisposed)
+        {
+            OnAudioDevicesChanged?.Invoke();
+        }
+    }
+
+    private void DeviceWatcher_Updated(DeviceWatcher sender, DeviceInformationUpdate args)
+    {
+        if (_watcherEnumerationCompleted && !_isDisposed)
+        {
+            OnAudioDevicesChanged?.Invoke();
+        }
+    }
+
+    public async Task InitializeAudioGraphAsync(DeviceInformation? device)
     {
         StopAudioGraph();
         int version = Interlocked.Increment(ref _audioGraphVersion);
@@ -102,12 +245,24 @@ public class MicManager : IDisposable
 
         try
         {
-            var settings = new AudioGraphSettings(AudioRenderCategory.Speech)
+            // Prefer Raw processing + AudioRenderCategory.Other so Windows Voice/AEC APOs don't suppress hand claps
+            // and USB headsets with 16kHz / 44.1kHz / stereo formats negotiate natively.
+            var rawSettings = new AudioGraphSettings(AudioRenderCategory.Other)
             {
-                QuantumSizeSelectionMode = QuantumSizeSelectionMode.LowestLatency
+                QuantumSizeSelectionMode = QuantumSizeSelectionMode.LowestLatency,
+                DesiredRenderDeviceAudioProcessing = AudioProcessing.Raw
             };
 
-            CreateAudioGraphResult graphResult = await AudioGraph.CreateAsync(settings);
+            CreateAudioGraphResult graphResult = await AudioGraph.CreateAsync(rawSettings);
+            if (graphResult.Status != AudioGraphCreationStatus.Success)
+            {
+                var fallbackSettings = new AudioGraphSettings(AudioRenderCategory.Other)
+                {
+                    QuantumSizeSelectionMode = QuantumSizeSelectionMode.LowestLatency
+                };
+                graphResult = await AudioGraph.CreateAsync(fallbackSettings);
+            }
+
             if (_isDisposed || version != Volatile.Read(ref _audioGraphVersion))
             {
                 if (graphResult.Status == AudioGraphCreationStatus.Success)
@@ -125,11 +280,9 @@ public class MicManager : IDisposable
 
             localGraph = graphResult.Graph;
 
-            AudioEncodingProperties inputEncoding = AudioEncodingProperties.CreatePcm(48000, 1, 32);
-            inputEncoding.Subtype = MediaEncodingSubtypes.Float;
-
-            CreateAudioDeviceInputNodeResult inputResult =
-                await localGraph.CreateDeviceInputNodeAsync(MediaCategory.Speech, inputEncoding, device);
+            // Let AudioGraph negotiate the device's native sample rate/channels instead of forcing 48kHz mono,
+            // which breaks many USB/Bluetooth headsets (16kHz / 44.1kHz / 2ch).
+            CreateAudioDeviceInputNodeResult inputResult = await TryOpenInputNodeAsync(localGraph, device);
 
             if (_isDisposed || version != Volatile.Read(ref _audioGraphVersion))
             {
@@ -143,7 +296,8 @@ public class MicManager : IDisposable
 
             if (inputResult.Status != AudioDeviceNodeCreationStatus.Success)
             {
-                OnStatusChanged?.Invoke($"Mic open failed: {inputResult.Status}.");
+                string devName = device?.Name ?? "default microphone";
+                OnStatusChanged?.Invoke($"Mic open failed for '{devName}': {inputResult.Status}.");
                 try { localGraph.Dispose(); } catch { }
                 return;
             }
@@ -151,7 +305,8 @@ public class MicManager : IDisposable
             localInput = inputResult.DeviceInputNode;
             localInput.OutgoingGain = IsMuted ? 0.0 : (InputGainPercent / 100.0);
 
-            localFrame = localGraph.CreateFrameOutputNode(inputEncoding);
+            // Frame output node uses graph's native 32-bit float PCM encoding (supports mono/stereo and all sample rates)
+            localFrame = localGraph.CreateFrameOutputNode(localGraph.EncodingProperties);
             localInput.AddOutgoingConnection(localFrame);
 
             lock (_audioLock)
@@ -171,7 +326,10 @@ public class MicManager : IDisposable
             localGraph.Start();
             localInput.Start();
 
-            OnStatusChanged?.Invoke("Microphone initialized and monitoring.");
+            string activeName = device?.Name ?? "Default Microphone";
+            uint sampleRate = localGraph.EncodingProperties.SampleRate;
+            uint channels = localGraph.EncodingProperties.ChannelCount;
+            OnStatusChanged?.Invoke($"Monitoring '{activeName}' ({sampleRate} Hz, {channels} ch)");
         }
         catch (Exception ex)
         {
@@ -189,6 +347,54 @@ public class MicManager : IDisposable
                 OnStatusChanged?.Invoke($"AudioGraph init exception: {ex.Message}");
             }
         }
+    }
+
+    private static async Task<CreateAudioDeviceInputNodeResult> TryOpenInputNodeAsync(AudioGraph graph, DeviceInformation? device)
+    {
+        if (device == null)
+        {
+            return await graph.CreateDeviceInputNodeAsync(MediaCategory.Other);
+        }
+
+        // Try native graph encoding across media categories (Other -> Communications -> Speech) so USB headsets work
+        // whether Windows classifies them as standard microphones or headset communications devices.
+        MediaCategory[] categories = { MediaCategory.Other, MediaCategory.Communications, MediaCategory.Speech };
+        CreateAudioDeviceInputNodeResult lastResult = default!;
+
+        foreach (var category in categories)
+        {
+            try
+            {
+                lastResult = await graph.CreateDeviceInputNodeAsync(category, graph.EncodingProperties, device);
+                if (lastResult.Status == AudioDeviceNodeCreationStatus.Success)
+                {
+                    return lastResult;
+                }
+            }
+            catch (Exception ex)
+            {
+                AppLogger.LogWarning("MIC_OPEN", $"CreateDeviceInputNodeAsync({category}, '{device.Name}') failed: {ex.Message}");
+            }
+        }
+
+        // Fallback: try 48kHz mono float explicitly if graph encoding had an unusual channel layout
+        try
+        {
+            var monoFloat = AudioEncodingProperties.CreatePcm(48000, 1, 32);
+            monoFloat.Subtype = MediaEncodingSubtypes.Float;
+            var monoResult = await graph.CreateDeviceInputNodeAsync(MediaCategory.Other, monoFloat, device);
+            if (monoResult.Status == AudioDeviceNodeCreationStatus.Success)
+            {
+                return monoResult;
+            }
+            lastResult = monoResult;
+        }
+        catch (Exception ex)
+        {
+            AppLogger.LogWarning("MIC_OPEN", $"CreateDeviceInputNodeAsync(48kHz fallback, '{device.Name}') failed: {ex.Message}");
+        }
+
+        return lastResult;
     }
 
     private void DisposeAudioObjects(AudioGraph? graph, AudioDeviceInputNode? input, AudioFrameOutputNode? frameOutput)
@@ -275,7 +481,7 @@ public class MicManager : IDisposable
         for (uint i = 0; i < sampleCount; i++)
         {
             float a = Math.Abs(samples[i]);
-            if (a > maxPeak) maxPeak = a;
+            if (float.IsFinite(a) && a > maxPeak) maxPeak = a;
         }
 
         peak = maxPeak;
@@ -351,7 +557,6 @@ public class MicManager : IDisposable
 
             if (_isDisposed || version != Volatile.Read(ref _speechVersion))
             {
-                // Only clean up localRecognizer; never call StopSpeechRecognizer() which could kill a newer instance.
                 lock (_speechLock)
                 {
                     if (ReferenceEquals(_speechRecognizer, localRecognizer))
@@ -362,8 +567,6 @@ public class MicManager : IDisposable
                 DisposeSpeechRecognizerSafely(localRecognizer);
                 return;
             }
-
-            OnStatusChanged?.Invoke("Offline speech engine listening continuously...");
         }
         catch (Exception ex)
         {
@@ -378,7 +581,7 @@ public class MicManager : IDisposable
 
             if (!_isDisposed && version == Volatile.Read(ref _speechVersion))
             {
-                OnStatusChanged?.Invoke($"Speech error: {ex.Message}");
+                AppLogger.LogWarning("MIC_SPEECH", $"Speech init error: {ex.Message}");
             }
         }
     }
@@ -387,7 +590,6 @@ public class MicManager : IDisposable
         SpeechContinuousRecognitionSession sender,
         SpeechContinuousRecognitionCompletedEventArgs args)
     {
-        // Only retry on normal/transient timeout endings; never spin on fatal or canceled statuses.
         bool shouldRetry = args.Status is SpeechRecognitionResultStatus.Success
             or SpeechRecognitionResultStatus.TimeoutExceeded
             or SpeechRecognitionResultStatus.PauseLimitExceeded;
@@ -548,6 +750,7 @@ public class MicManager : IDisposable
 
         try
         {
+            StopDeviceWatcher();
             StopAudioGraph();
             StopSpeechRecognizer();
         }

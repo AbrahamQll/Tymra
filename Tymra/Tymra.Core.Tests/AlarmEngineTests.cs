@@ -255,4 +255,35 @@ public class AlarmEngineTests
         Assert.Equal(DateTimeKind.Local, nextLocal.Kind);
         Assert.Equal(new DateTime(2026, 8, 17, 9, 30, 0, DateTimeKind.Local), nextLocal);
     }
+
+    [Fact]
+    public void CalculateNextOccurrence_WithWorldTimeZone_SchedulesExactUtcInstantForRemoteCity()
+    {
+        // Reference: 2026-08-17 00:00:00 UTC -> In Asia/Tokyo (UTC+9), it is 09:00:00 on Aug 17
+        var refUtc = new DateTime(2026, 8, 17, 0, 0, 0, DateTimeKind.Utc);
+
+        // Set alarm for 10:30 AM Tokyo time -> must fire at 01:30:00 UTC on Aug 17
+        DateTime nextUtc = AlarmEngine.CalculateNextOccurrence(new TimeOnly(10, 30), AlarmDays.None, refUtc, "Asia/Tokyo");
+        Assert.Equal(new DateTime(2026, 8, 17, 1, 30, 0, DateTimeKind.Utc), nextUtc);
+
+        // Set alarm for 08:00 AM Tokyo time (already passed today in Tokyo) -> must fire next day at 23:00 UTC on Aug 17 (= Aug 18 08:00 JST)
+        DateTime nextDayUtc = AlarmEngine.CalculateNextOccurrence(new TimeOnly(8, 0), AlarmDays.None, refUtc, "Asia/Tokyo");
+        Assert.Equal(new DateTime(2026, 8, 17, 23, 0, 0, DateTimeKind.Utc), nextDayUtc);
+    }
+
+    [Fact]
+    public void SetAlarmTimeZone_UpdatesZoneAndRecalculatesOccurrence()
+    {
+        var engine = new AlarmEngine();
+        var refUtc = new DateTime(2026, 8, 17, 12, 0, 0, DateTimeKind.Utc);
+        Guid id = engine.CreateAlarm("Tokyo Standup", new TimeOnly(9, 0), AlarmDays.Everyday, referenceTime: refUtc, timeZoneId: "UTC", timeZoneLabel: "UTC");
+
+        engine.SetAlarmTimeZone(id, "Asia/Tokyo", "Tokyo, Japan", refUtc);
+        var alarm = engine.GetAlarm(id)!;
+
+        Assert.Equal("Asia/Tokyo", alarm.TimeZoneId);
+        Assert.Equal("Tokyo, Japan", alarm.TimeZoneLabel);
+        // 12:00 UTC is 21:00 JST -> next 09:00 JST is 00:00 UTC next day (Aug 18)
+        Assert.Equal(new DateTime(2026, 8, 18, 0, 0, 0, DateTimeKind.Utc), alarm.NextOccurrence);
+    }
 }
