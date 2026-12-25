@@ -58,3 +58,35 @@ CodeCoverage/
 *.VisualState.xml
 TestResult.xml
 nunit-*.xml
+
+# Security: Signing keys, certificates & sensitive artifacts
+*.pfx
+*.cer
+*.p12
+*.snk
+*.key
+*.pem
+.env.*
+
+# Local databases & logs
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+*.log
+
+# Visual Studio user files & MSIX / WACK artifacts
+*.user
+*.suo
+*.userosscache
+AppPackages/
+BundleArtifacts/
+*.msix
+*.msixupload
+*.msixbundle
+*.appx
+*.appxbundle
+*.appxupload
+WindowsAppTestReport*.xml
+StoreAssets/

@@ -9,13 +9,13 @@
   IgnorableNamespaces="uap mp rescap desktop com">
 
   <Identity
-    Name="Tymra.TimeAndProductivitySuite"
-    Publisher="CN=Tymra"
-    Version="1.3.11.0" />
+    Name="AbrahamQll.Tymra"
+    Publisher="CN=D00CD90B-1C3C-4AC5-BBEE-F714E3FB191B"
+    Version="1.3.12.0" />
 
   <Properties>
     <DisplayName>Tymra</DisplayName>
-    <PublisherDisplayName>https://github.com/AbrahamQll/Tymra</PublisherDisplayName>
+    <PublisherDisplayName>AbrahamQll</PublisherDisplayName>
     <Logo>Assets\StoreLogo.png</Logo>
     <Description>Precision Time, Task Tracking, and Invoicing Suite</Description>
   </Properties>

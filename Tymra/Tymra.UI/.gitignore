@@ -29,14 +29,31 @@ artifacts/
 *.nuget.targets
 project.lock.json
 
-# MSIX packaging output
+# MSIX packaging output & signing artifacts
 AppPackages/
 BundleArtifacts/
 *.msix
 *.msixupload
+*.msixbundle
 *.appx
 *.appxbundle
 *.appxupload
+*.pfx
+*.cer
+*.p12
+*.snk
+*.key
+*.pem
+WindowsAppTestReport*.xml
+
+# Local databases & secrets
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+.env
+.env.*
 
 # Publish output
 publish/

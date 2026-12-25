@@ -1,9 +1,15 @@
 <Solution>
+  <Configurations>
+    <Platform Name="ARM64" />
+    <Platform Name="x64" />
+    <Platform Name="x86" />
+  </Configurations>
   <Project Path="Tymra.Core.Tests/Tymra.Core.Tests.csproj" />
   <Project Path="Tymra.Core/Tymra.Core.csproj" />
   <Project Path="Tymra.UI/Tymra.UI.csproj">
-    <Platform Solution="Debug|*" Project="x64" />
-    <Platform Solution="Release|*" Project="x64" />
-    <Deploy Solution="Debug|*" />
+    <Platform Solution="*|ARM64" Project="ARM64" />
+    <Platform Solution="*|x64" Project="x64" />
+    <Platform Solution="*|x86" Project="x86" />
+    <Deploy />
   </Project>
 </Solution>
